@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-15-intel, windows-2025]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -51,18 +51,19 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"//; s/"$//')
+          go test -c -tags=keyring_integration -o "$RUNNER_TEMP/auth.test" ./internal/auth
+          # security reads the keychain preferences relative to HOME.
+          export HOME="$RUNNER_TEMP/kimai-test-home"
+          mkdir "$HOME"
+          mkdir -p "$HOME/Library/Keychains" "$HOME/Library/Preferences"
           keychain="$RUNNER_TEMP/kimai-test.keychain-db"
           password=$(openssl rand -hex 32)
           security create-keychain -p "$password" "$keychain"
-          cleanup() {
-            security default-keychain -d user -s "$original"
-            security delete-keychain "$keychain"
-          }
-          trap cleanup EXIT
-          security unlock-keychain -p "$password" "$keychain"
+          trap 'security delete-keychain "$keychain"' EXIT
+          security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
-          go test -tags=keyring_integration -run '^TestHostedRunnerKeyring$' -count=1 -timeout=45s -v ./internal/auth
+          security unlock-keychain -p "$password" "$keychain"
+          "$RUNNER_TEMP/auth.test" -test.run='^TestHostedRunnerKeyring$' -test.timeout=45s -test.v
       - name: Test Windows Credential Manager
         if: runner.os == 'Windows'
         run: go test -tags=keyring_integration -run '^TestHostedRunnerKeyring$' -count=1 -timeout=45s -v ./internal/auth
@@ -117,7 +118,7 @@ jobs:
           - {runner: ubuntu-24.04, target: linux_amd64}
           - {runner: ubuntu-24.04-arm, target: linux_arm64}
           - {runner: macos-15-intel, target: darwin_amd64}
-          - {runner: macos-15, target: darwin_arm64}
+          - {runner: macos-26, target: darwin_arm64}
           - {runner: windows-2025, target: windows_amd64}
           - {runner: windows-11-arm, target: windows_arm64}
     steps:

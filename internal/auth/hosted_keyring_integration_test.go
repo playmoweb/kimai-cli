@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -39,17 +40,17 @@ func TestHostedRunnerKeyring(t *testing.T) {
 		return
 	}
 
-	root, err := os.MkdirTemp(temp, "kimai-keyring-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(root); err != nil {
-			t.Error(err)
+	root := filepath.Join(temp, "kimai-test-home")
+	if runtime.GOOS == "darwin" {
+		// Changing HOME here would hide the temporary keychain selected by CI.
+		if os.Getenv("HOME") != root {
+			t.Fatal("expected the isolated macOS keychain home")
 		}
-	})
-	t.Setenv("HOME", root)
-	t.Setenv("AppData", root)
+	} else {
+		root = t.TempDir()
+		t.Setenv("HOME", root)
+		t.Setenv("AppData", root)
+	}
 	for _, k := range []string{"KIMAI_URL", "KIMAI_TOKEN"} {
 		if err := os.Unsetenv(k); err != nil {
 			t.Fatal(err)
