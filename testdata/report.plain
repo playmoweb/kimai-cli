@@ -1,0 +1,5 @@
+Tag      Saisies  Durée  Moyenne  Part   Temps fact.  Non fact.  Taux fact.
+backend  1        2h00   2h00     100 %  2h00         0h00       100 %
+bugfix   1        2h00   2h00     100 %  2h00         0h00       100 %
+Total    1        2h00   2h00     100 %  2h00         0h00       100 %
+Des saisies portent plusieurs tags. Les sous-totaux se recoupent, le total compte chaque saisie une seule fois.

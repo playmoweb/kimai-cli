@@ -1,0 +1,3 @@
+tag,count,duration_seconds,average_seconds,share_percent,billable_seconds,non_billable_seconds,billable_percent,overlapping_tags,report_duration_seconds,report_billable_percent
+backend,1,7200,7200,100,7200,0,100,true,7200,100
+bugfix,1,7200,7200,100,7200,0,100,true,7200,100

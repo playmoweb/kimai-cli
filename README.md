@@ -1,0 +1,205 @@
+# Kimai CLI
+
+Track time, review your week, and check a project's remaining hours from the terminal. Kimai CLI is an independent, open-source client for the [Kimai REST API](https://www.kimai.org/documentation/rest-api.html).
+
+```sh
+kimai status
+kimai today
+kimai report --period week --group-by project,activity
+kimai budget "Website redesign"
+```
+
+Timers, time entries, and reports are personal. **Only `budget` combines time across people**, subject to your Kimai permissions. Commands and flags are in English. Interactive prompts, help, and human-readable output are currently in French.
+
+[Install](#install) · [Connect](#connect-to-kimai) · [Track time](#track-time) · [Reports](#review-and-export-time) · [Budgets](#check-a-project-budget) · [Automation](#use-kimai-in-scripts) · [Agent skill](#use-the-agent-skill)
+
+## Install
+
+### Install with Go
+
+With Go 1.26 or later, install the latest tagged release from GitHub.
+
+```sh
+go install github.com/playmoweb/kimai-cli/cmd/kimai@latest
+```
+
+### Build from source
+
+From the repository root, use Go 1.26 or later. CI uses Go 1.26.11.
+
+```sh
+go install ./cmd/kimai
+kimai --version
+```
+
+Make sure your Go binary directory is on your `PATH`. To run directly from the checkout, build with `go build -o bin/kimai ./cmd/kimai` and use `./bin/kimai` in the examples. On Windows, use `go build -o bin/kimai.exe ./cmd/kimai` and run `.\bin\kimai.exe`.
+
+### Use a release archive
+
+Download an archive and `checksums.txt` from [GitHub Releases](https://github.com/playmoweb/kimai-cli/releases/latest). Each release archive contains a standalone executable, documentation, license notices, and the [agent skill](skills/kimai/SKILL.md). Choose the file for your operating system and CPU.
+
+| Platform | Intel or AMD 64-bit | ARM64 |
+| --- | --- | --- |
+| Linux | `linux_amd64.tar.gz` | `linux_arm64.tar.gz` |
+| macOS | `darwin_amd64.tar.gz` | `darwin_arm64.tar.gz` (Apple silicon) |
+| Windows | `windows_amd64.zip` | `windows_arm64.zip` |
+
+Compare the archive's SHA-256 digest with its entry in `checksums.txt`. Use `sha256sum` on Linux, `shasum -a 256` on macOS, or `Get-FileHash -Algorithm SHA256` in PowerShell. Extract the archive and place `kimai` or `kimai.exe` in a directory on your `PATH`.
+
+## Connect to Kimai
+
+Create a personal API token in your Kimai profile. Replace the example URL with your instance's HTTPS address, including any installation subdirectory.
+
+```sh
+kimai auth login --url https://kimai.example.com
+kimai auth status
+kimai today
+```
+
+Enter the token at the hidden prompt. The CLI verifies your identity before saving the token in the system keyring. Linux requires a D-Bus session with Secret Service. Only the instance URL is saved in `kimai/connection.json` under your OS user configuration directory. The client does not follow HTTP redirects.
+
+- **For automation or a machine without a keyring**, supply both `KIMAI_URL` and `KIMAI_TOKEN` through the process environment using your secret manager. The pair takes precedence over saved credentials and is never persisted. Unset both variables before running `auth login`.
+- **To disconnect**, run `kimai auth logout`. This removes the saved local connection. Revoke the token in Kimai if needed. Environment variables remain under the control of the calling process.
+
+Keep tokens out of command arguments, configuration files, shell history, and issue reports. Your instance's API reference is available at `/api/doc`.
+
+## Track time
+
+Replace `Atlas`, `Dev`, and the numeric IDs below with values from your instance. Use an exact name (case-insensitive) or an ID. If a name matches multiple projects, the interactive selector shows the customer and ID. Use the arrow keys and Enter to choose, or Escape to cancel. Activities are checked against the selected project.
+
+### Start and stop timers
+
+```sh
+kimai start Atlas --activity Dev --description "Review the sign-in flow"
+kimai status
+kimai stop
+```
+
+If a timer is running, `start` asks for confirmation. Depending on your Kimai settings, starting a new timer may stop the previous one. Check `status` for the resulting list.
+
+With multiple timers, `stop` prompts you to choose one. Use `kimai stop 142` to target a specific timer or `kimai stop --all` to confirm stopping all your active timers.
+
+### Log completed work
+
+Choose **one** of these alternatives to record 90 minutes yesterday. The third uses the fixed start time configured in Kimai. If the instance has no fixed start time, supply `--from`.
+
+```sh
+kimai add Atlas --activity Dev --date yesterday --from 09:00 --to 10:30
+kimai add Atlas --activity Dev --date yesterday --from 09:00 --duration 90m
+kimai add Atlas --activity Dev --date yesterday --duration 1h30
+```
+
+Dates use your account's time zone. `--date` accepts `today` (the default), `yesterday`, or `YYYY-MM-DD`. An end time earlier than the start falls on the following day. The CLI rejects ambiguous or nonexistent local times during daylight saving transitions.
+
+### Correct an entry
+
+```sh
+kimai list --period yesterday
+kimai edit 142 --description "Review the sign-in fix" --duration 1h45
+kimai delete 143
+```
+
+`edit` preserves omitted fields. `add`, `start`, and `edit` accept `--description`, `--tags backend,bugfix`, and `--billable` or `--billable=false`. Tags must exist in Kimai. On edit, `--tags` replaces the entire list and `--tags ""` clears it. The CLI checks ownership before editing or deleting an entry. Deletion requires confirmation.
+
+### Set project defaults in a Git repository
+
+```sh
+kimai config project Atlas --activity Dev
+kimai config show
+```
+
+This writes the resolved IDs to `.kimai/config.json` at the repository root. The activity is optional.
+
+```json
+{"project":42,"activity":12}
+```
+
+From any subdirectory, `kimai start` and `kimai add` use those defaults. `kimai budget` uses only the project. Explicit arguments take precedence. Share this file only with people using the same instance and IDs. It cannot change the server or credentials.
+
+## Review and export time
+
+```sh
+kimai today
+kimai week
+kimai month
+kimai list --from 2026-03-01 --to 2026-03-15 --client Acme --project Atlas --tag backend
+kimai report --period last-week --group-by day,project,activity
+kimai report --period month --group-by client,project,billable --csv > hours.csv
+```
+
+- `list` defaults to your full history. `report` defaults to the current month grouped by project. Choose inclusive `--from` and/or `--to` dates, or use `--period` with `today`, `yesterday`, `week`, `last-week`, `month`, or `last-month`. Weeks start on Monday.
+- All five commands support `--client`, `--project`, `--activity`, and `--tag`. Filters combine. A tag list such as `--tag backend,bugfix` matches entries with either tag.
+- Reports use completed durations and rounding from Kimai. An entry from Sunday 23:00 to Monday 01:00 counts as two hours on Sunday. `today`, `week`, and `month` show running timers separately. `list` includes running timers that started in the selected period.
+
+Combine `day`, `week`, `month`, `client`, `project`, `activity`, `tag`, and `billable` in `--group-by`. Each row includes the entry count, duration, average, share of total time, billable and non-billable time, and billable percentage. Unavailable metrics are `null` in JSON.
+
+When grouping by tag, an entry with two tags contributes to both rows and only once to the overall total. Use `report_duration_seconds` in the CSV for that total. CSV export writes locally and leaves the Kimai export flag unchanged.
+
+## Check a project budget
+
+```sh
+kimai budget Atlas
+kimai budget --project 42 --json
+kimai budget
+```
+
+The command sums completed entries across all activities and people visible to you. Only billable time consumes the project's time budget. A monthly budget covers the current calendar month in your account's time zone. Other budgets cover the project's full history.
+
+For example, if a team logs 10 h 30 min against a 40-hour budget and one hour is non-billable, the team has consumed **9 h 30 min** and has **30 h 30 min left**.
+
+| JSON field in `data` | Meaning |
+| --- | --- |
+| `budget_seconds` | Configured time allowance |
+| `consumed_seconds`, `consumed_percent` | Billable time and percentage used |
+| `remaining_seconds`, `overrun_seconds` | Remaining time, floored at zero, and any excess |
+| `total_seconds`, `non_billable_seconds` | All completed time and its non-billable portion |
+| `period` | `all` or the current month as `YYYY-MM` |
+| `warning` | No other contributor's entries were visible. Check `view_other_timesheet` before relying on the balance. |
+
+If no time budget is set, the allowance, remaining time, overrun, and percentage are `null`. A hidden budget returns an error. The output contains no individual timesheets.
+
+## Use Kimai in scripts
+
+Commands print text in a terminal and JSON when standard output is redirected. Use `--plain` to force text, `--json` for a single JSON document without prompts, or `report --csv` for UTF-8 CSV. Text errors go to standard error. Regular help and `--version` use text.
+
+```sh
+kimai commands --json
+kimai add --help --agent
+kimai status --json | jq -e 'if .ok then .data | length else error(.error) end'
+kimai report --period week --json | jq -e '.data.total.duration_seconds'
+```
+
+The last two examples use `jq`. An empty `status` or `list` result is `{"ok":true,"data":[]}`. Durations are in seconds and timestamps include a UTC offset. Errors include `ok: false`, `code`, `error`, and `retryable`, with optional `hint` and `data`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Network, server validation, or other error |
+| 2 | Invalid input, configuration, selection, or confirmation |
+| 3 | Authentication failed |
+| 4 | Permission denied |
+| 5 | Conflict or unconfirmed write |
+| 6 | Some timers failed to stop |
+
+Without a terminal, deletion, stopping all timers, and starting with an active timer require `--yes`. This flag cannot resolve an ambiguous name or choose a timer.
+
+**Check before retrying a write.** After `creation_unconfirmed`, `write_unconfirmed`, `write_mismatch`, or `refresh_failed`, inspect `list` and `status`. The server may have saved the change. After `partial_failure`, inspect each ID in `data` and retry only confirmed failures.
+
+## Use the agent skill
+
+Make `kimai` available on the agent's `PATH`. Copy the [skill directory](skills/kimai) from the repository or release archive to the appropriate location. Keep the filename `SKILL.md`.
+
+| Client | Destination |
+| --- | --- |
+| Codex | `~/.agents/skills/kimai/` |
+| Claude Code | `~/.claude/skills/kimai/` |
+
+Open a new session and try “Use Kimai to summarize my hours this week by project.” The skill can carry out precise time-entry requests. It asks for approval before recording estimates inferred from Git history or deleting entries.
+
+## Contributing and security
+
+See [Contributing](CONTRIBUTING.md) for the development setup, tests, and release checks. Follow the [security policy](SECURITY.md) to report a vulnerability privately.
+
+## License
+
+Kimai CLI is distributed under the [MIT License](LICENSE). Binary distributions include [third-party license notices](THIRD_PARTY_NOTICES.md).

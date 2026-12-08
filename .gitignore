@@ -1,0 +1,17 @@
+/bin/
+/dist/
+/kimai
+/kimai.exe
+/coverage.out
+.env
+.env.*
+!.env.example
+/.kimai/
+*.pem
+*.key
+*.p12
+*.pfx
+*.test
+*.prof
+.DS_Store
+Thumbs.db

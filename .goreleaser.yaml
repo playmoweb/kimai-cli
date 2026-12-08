@@ -1,0 +1,44 @@
+version: 2
+project_name: kimai
+
+# Build locally as well as in CI, without requiring an origin or credentials.
+# The workflow publishes these same archives only after the native smoke tests.
+release:
+  disable: true
+changelog:
+  disable: true
+snapshot:
+  version_template: '{{ .Version }}-snapshot-{{ if eq .ShortCommit "none" }}local{{ else }}{{ .ShortCommit }}{{ end }}'
+
+builds:
+  - id: kimai
+    main: ./cmd/kimai
+    binary: kimai
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - id: kimai
+    ids: [kimai]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md
+      - CONTRIBUTING.md
+      - SECURITY.md
+      - skills/kimai/SKILL.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256

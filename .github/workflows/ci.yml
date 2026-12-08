@@ -1,0 +1,195 @@
+name: Test and distribute Kimai CLI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26.11'
+  GOTOOLCHAIN: local
+
+jobs:
+  test:
+    name: Go checks on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Check formatting and module files
+        if: runner.os == 'Linux'
+        run: |
+          files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
+          if [ -n "$files" ]; then
+            echo "$files"
+            exit 1
+          fi
+          go mod tidy -diff
+          go mod verify
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Test Secret Service in a private D-Bus session
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus dbus-daemon gnome-keyring libglib2.0-bin
+          go test -tags=keyring_integration -run '^TestLinuxSecretService$' -count=1 -v ./internal/auth
+      - name: Test a temporary macOS Keychain
+        if: runner.os == 'macOS'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"//; s/"$//')
+          keychain="$RUNNER_TEMP/kimai-test.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          cleanup() {
+            security default-keychain -d user -s "$original"
+            security delete-keychain "$keychain"
+          }
+          trap cleanup EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          security default-keychain -d user -s "$keychain"
+          go test -tags=keyring_integration -run '^TestHostedRunnerKeyring$' -count=1 -timeout=45s -v ./internal/auth
+      - name: Test Windows Credential Manager
+        if: runner.os == 'Windows'
+        run: go test -tags=keyring_integration -run '^TestHostedRunnerKeyring$' -count=1 -timeout=45s -v ./internal/auth
+      - name: Race detector
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race ./...
+
+  package:
+    name: Package six archives without publishing
+    needs: test
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: revision
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          version: v2.20.5
+          args: release --clean ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && '--skip=publish' || '--snapshot' }}
+      - name: Verify the SHA-256 manifest
+        working-directory: dist
+        run: |
+          test "$(awk 'END {print NR}' checksums.txt)" -eq 6
+          sha256sum --strict --check checksums.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kimai-archives
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+
+  smoke:
+    name: Smoke test ${{ matrix.target }}
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, target: linux_amd64}
+          - {runner: ubuntu-24.04-arm, target: linux_arm64}
+          - {runner: macos-15-intel, target: darwin_amd64}
+          - {runner: macos-15, target: darwin_arm64}
+          - {runner: windows-2025, target: windows_amd64}
+          - {runner: windows-11-arm, target: windows_arm64}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kimai-archives
+          path: dist
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Check executable, skill, version and agent contract
+        shell: python -I {0}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          import hashlib, json, os, shutil, subprocess
+          from pathlib import Path
+
+          dist, target = Path("dist"), os.environ["TARGET"]
+          windows = target.startswith("windows_")
+          suffix = "_" + target + (".zip" if windows else ".tar.gz")
+          archive, = dist.glob("kimai_*" + suffix)
+          manifest = (dist / "checksums.txt").read_text().splitlines()
+          digest, = [line.split()[0] for line in manifest if line.split()[-1] == archive.name]
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+          root = dist / "extracted"
+          shutil.unpack_archive(archive, root)
+          for file in ("README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "SECURITY.md", "skills/kimai/SKILL.md"):
+              assert (root / file).read_text(encoding="utf-8") == Path(file).read_text(encoding="utf-8")
+          binary = root / ("kimai.exe" if windows else "kimai")
+          def invoke(*args):
+              return subprocess.check_output([str(binary), *args], timeout=15, encoding="utf-8")
+          version = archive.name[len("kimai_"):-len(suffix)]
+          assert version in invoke("--version")
+          for args in (("commands", "--json"), ("add", "--help", "--agent"), ("budget", "--help", "--agent")):
+              response = json.loads(invoke(*args))
+              assert response["ok"] and response["data"], response
+      - name: Check packaged status against a local HTTPS API
+        run: go run ./scripts/smoke ./dist/extracted/kimai${{ runner.os == 'Windows' && '.exe' || '' }}
+
+  publish:
+    name: Publish the tested tag archives
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
+    needs: [package, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: kimai-archives
+          path: dist
+      - name: Release the exact archives that passed the smoke tests
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_COMMIT: ${{ needs.package.outputs.commit }}
+        run: |
+          sha256sum --strict --check checksums.txt
+          ref=$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')
+          target=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq '.sha')
+          if [ "$target" != "$TESTED_COMMIT" ]; then
+            echo "::error::Release tag no longer points to the tested commit."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "$GITHUB_REF_NAME" \
+            ./*.tar.gz ./*.zip checksums.txt
