@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -18,6 +19,7 @@ import (
 type filters struct {
 	from, to, period, project, client, activity string
 	tags, groups                                []string
+	allUsers                                    bool
 }
 
 func (a *app) registerRead(root *cobra.Command) {
@@ -48,9 +50,13 @@ func (a *app) registerRead(root *cobra.Command) {
 			f.period = spec.name
 		}
 		if spec.name == "report" {
-			flags.StringSliceVar(&f.groups, "group-by", nil, "critères combinables : day,week,month,client,project,activity,tag,billable")
+			flags.BoolVar(&f.allUsers, "all-users", false, "inclure toutes les personnes visibles sur les projets accessibles")
+			flags.StringSliceVar(&f.groups, "group-by", nil, "combiner day,week,month,client,project,activity,tag,billable et user (avec --all-users)")
 			flags.BoolVar(&a.csv, "csv", false, "exporter en CSV sur la sortie standard")
-			cmd.Example = "  kimai report --period month --group-by client,project --csv"
+			cmd.Long += "\nPar défaut, le rapport personnel couvre le mois courant par projet." +
+				"\nAvec --all-users, le rapport regroupe les temps terminés par utilisateur, client et projet (user,client,project) et sépare les chronos en cours." +
+				"\nLa lecture des temps d’autrui nécessite le droit view_other_timesheet. La visibilité peut être partielle (champ warning)."
+			cmd.Example = "  kimai report --period month --group-by client,project --csv\n  kimai report --period week --all-users --group-by user,client,project"
 		}
 		root.AddCommand(cmd)
 	}
@@ -148,9 +154,15 @@ func (a *app) read(name string, f filters) error {
 	if name == "report" && f.period == "" && f.from == "" && f.to == "" {
 		f.period = "month"
 	}
+	if f.allUsers && len(f.groups) == 0 {
+		f.groups = []string{"user", "client", "project"}
+	}
 	groups, err := report.NormalizeGroups(f.groups)
 	if err != nil {
 		return err
+	}
+	if !f.allUsers && slices.Contains(groups, "user") {
+		return fmt.Errorf("le regroupement user nécessite --all-users")
 	}
 	begin, end, err := tracking.Range(f.period, f.from, f.to, a.now)
 	if err != nil {
@@ -160,28 +172,42 @@ func (a *app) read(name string, f filters) error {
 	if err != nil {
 		return err
 	}
-	if name != "list" {
-		q.Set("active", "0")
+	var entries []kimai.Entry
+	if f.allUsers {
+		entries, err = a.api.TeamEntries(a.ctx, q)
+	} else {
+		if name != "list" {
+			q.Set("active", "0")
+		}
+		entries, err = a.api.List(a.ctx, q)
+		if err == nil {
+			entries, err = a.personal(entries, false)
+		}
 	}
-	entries, err := a.api.List(a.ctx, q)
 	if err != nil {
 		return err
 	}
-	entries, err = a.personal(entries, false)
-	if err != nil {
-		return err
-	}
-	selected := make([]kimai.Entry, 0, len(entries))
+	selected := entries[:0]
 	for _, e := range entries {
 		if !matches(e, q) || !begin.IsZero() && e.Begin.Before(begin) || !end.IsZero() && e.Begin.After(end) {
 			continue
 		}
-		if name == "list" || !e.End.IsZero() {
+		if f.allUsers || name == "list" || !e.End.IsZero() {
 			selected = append(selected, e)
 		}
 	}
 	if name == "list" {
 		return a.emit(selected, entryTable(selected))
+	}
+	if f.allUsers {
+		r, err := report.BuildTeam(selected, groups, a.user.ID, a.now)
+		if err != nil {
+			return err
+		}
+		if a.csv {
+			return r.CSV(a.out)
+		}
+		return a.emit(r, r.Text())
 	}
 	r, err := report.Build(selected, groups, a.now.Location())
 	if err != nil {

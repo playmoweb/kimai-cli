@@ -77,7 +77,7 @@ func (t tally) metrics(total int64) Metrics {
 }
 
 var labels = map[string]string{
-	"day": "Jour", "week": "Semaine", "month": "Mois", "client": "Client",
+	"day": "Jour", "week": "Semaine", "month": "Mois", "user": "Utilisateur", "client": "Client",
 	"project": "Projet", "activity": "Activité", "tag": "Tag", "billable": "Facturable",
 }
 
@@ -93,7 +93,7 @@ func NormalizeGroups(groups []string) ([]string, error) {
 			g = "client"
 		}
 		if _, ok := labels[g]; !ok {
-			return nil, fmt.Errorf("regroupement inconnu %q (day, week, month, client, project, activity, tag, billable)", g)
+			return nil, fmt.Errorf("regroupement inconnu %q (day, week, month, user, client, project, activity, tag, billable)", g)
 		}
 		if slices.Contains(out, g) {
 			return nil, fmt.Errorf("regroupement répété %q", g)
@@ -105,13 +105,15 @@ func NormalizeGroups(groups []string) ([]string, error) {
 
 // Each slot is either an entity ID or a string. This avoids conflating
 // identically named projects, or names containing a delimiter.
-type key [8]struct {
+type key [9]struct {
 	id    int
 	value string
 }
 
 func refFor(g string, e kimai.Entry) kimai.Ref {
 	switch g {
+	case "user":
+		return e.User
 	case "client":
 		return e.Customer
 	case "project":
@@ -140,7 +142,7 @@ func entryKey(groups []string, e kimai.Entry, loc *time.Location) key {
 			} else {
 				k[i].value = strconv.FormatBool(*e.Billable)
 			}
-		case "client", "project", "activity":
+		case "user", "client", "project", "activity":
 			r := refFor(g, e)
 			k[i].id = r.ID
 			if r.ID == 0 {

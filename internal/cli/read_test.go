@@ -131,7 +131,7 @@ func TestReadDiscoveryOffline(t *testing.T) {
 	if help.Command != "kimai report" || help.Examples == "" || help.Constraints == "" {
 		t.Fatalf("incomplete agent help: %+v", help)
 	}
-	for _, flag := range []string{"tag", "group-by", "csv", "json", "plain", "help"} {
+	for _, flag := range []string{"tag", "group-by", "all-users", "csv", "json", "plain", "help"} {
 		if !slices.ContainsFunc(help.Flags, func(f flagInfo) bool { return f.Name == flag }) {
 			t.Errorf("missing --%s", flag)
 		}

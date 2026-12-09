@@ -1,6 +1,6 @@
 ---
 name: kimai
-description: Utiliser la CLI kimai pour suivre ses heures, gérer ses chronomètres et ses saisies, produire des rapports, rapprocher ses temps des commits Git ou consulter le budget temps, la consommation et le solde d’un projet pour toute l’équipe.
+description: Utiliser la CLI kimai pour suivre ses heures, gérer ses chronomètres et ses saisies, produire des rapports personnels ou d’équipe sur tous les projets, rapprocher ses temps des commits Git ou consulter le budget temps, la consommation et le solde d’un projet.
 ---
 
 # Suivre son temps avec Kimai
@@ -24,9 +24,17 @@ Utiliser le binaire `kimai` avec `--json` pour éviter toute attente au clavier.
 
 Les identifiants et les dates ci-dessus illustrent des demandes. Remplacer les exemples par les valeurs vérifiées. Réserver `--yes` à l’opération confirmée. Ne jamais le déduire d’une demande de bilan ou d’un choix ambigu.
 
+## Faire un rapport d’équipe
+
+Réserver `--all-users` aux demandes explicites de bilan collectif. Pour toute l’équipe sur tous les projets, utiliser `kimai report --period week --all-users --group-by user,client,project --json`. Le projet du dépôt ne limite pas le rapport. Adapter la période avec `--period` ou les dates inclusives `--from` et `--to` dans le fuseau du compte. Sans `--all-users`, le rapport reste personnel.
+
+Lire `data.scope` (`all_visible_users`) et transmettre l’avertissement `data.warning`. Même si plusieurs personnes apparaissent, les droits peuvent masquer une partie de l’équipe. Si aucune saisie d’un autre compte n’est visible, signaler que le droit `view_other_timesheet` est à vérifier. En cas de refus, signaler le blocage sans relancer en mode personnel.
+
+Présenter les durées terminées de `data.total` et la ventilation de `data.rows` par identifiant, en distinguant `billable_seconds` et `non_billable_seconds`. Signaler les chronos de `data.active` à part, sans ajouter leur durée. Pour un export, remplacer `--json` par `--csv` et distinguer les lignes `group`, `total` et `active` grâce à `row_type`.
+
 ## Consulter le budget d’un projet
 
-Pour une question sur les heures restantes, la consommation d’un forfait ou le budget d’une TMA, utiliser `kimai budget 42 --json` avec l’ID vérifié, ou `kimai budget Atlas --json` avec le nom exact. Dans un dépôt configuré pour le projet demandé, `kimai budget --json` reprend son ID. Vérifier le client et le projet retournés. Les rapports personnels `list` et `report` ne permettent pas de calculer le solde de l’équipe.
+Pour une question sur les heures restantes, la consommation d’un forfait ou le budget d’une TMA, utiliser `kimai budget 42 --json` avec l’ID vérifié, ou `kimai budget Atlas --json` avec le nom exact. Dans un dépôt configuré pour le projet demandé, `kimai budget --json` reprend son ID. Vérifier le client et le projet retournés. Seule la commande `budget` donne le solde du projet.
 
 Présenter la période (`period` vaut `all` ou `AAAA-MM`), le budget, le temps facturable consommé et le solde. Convertir `budget_seconds`, `consumed_seconds` et `remaining_seconds` en heures et minutes. Toutes les activités du projet comptent, même si la demande mentionne la TMA. Les chronos en cours sont exclus. Pour le temps travaillé, utiliser `total_seconds`, qui inclut le non-facturable.
 
