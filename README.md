@@ -169,6 +169,10 @@ The CLI reads [all pages](https://www.kimai.org/documentation/api-pagination.htm
 
 Only completed entries contribute to the total and its billable and non-billable breakdown. Running timers started in the selected period appear separately.
 
+When grouping by `project`, **Budget utilisé** shows the percentage of each project's time budget consumed by completed billable work across the visible team. It uses the same period as `kimai budget` (current month for monthly budgets, full history otherwise), even for a weekly or filtered report. The same percentage appears on every row for that project. It can exceed 100%. Never add these percentages together.
+
+The CLI checks each distinct project's budget once and reads its usage only when a positive time budget is visible. An unset or inaccessible budget appears as `—` in text, `null` in JSON and an empty cell in CSV. The warning identifies inaccessible projects. JSON and CSV use `budget_used_percent` on group rows. JSON also includes `budget_period` (`all` or `YYYY-MM`) when available.
+
 - JSON keeps `data.rows` and `data.total` and adds `data.scope` (`all_visible_users`), `data.warning` and `data.active`. Each timer includes its ID, user, project, start time and elapsed seconds.
 - CSV uses `row_type` to distinguish `group`, `total` and `active`. Read the `total` row for the overall metrics and `warning`, even on an empty report. Timers use `elapsed_seconds` and leave completed durations blank.
 

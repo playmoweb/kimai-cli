@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/playmoweb/kimai-cli/internal/kimai"
+	"github.com/playmoweb/kimai-cli/internal/output"
 	"github.com/playmoweb/kimai-cli/internal/report"
 	"github.com/playmoweb/kimai-cli/internal/tracking"
 )
@@ -61,19 +64,70 @@ func (a *app) showBudget(value string) error {
 	if err != nil {
 		return err
 	}
-	period := "all"
-	var begin, end time.Time
-	if p.BudgetType == "month" {
-		begin, end, err = tracking.Range("month", "", "", a.now)
-		if err != nil {
-			return err
-		}
-		period = begin.Format("2006-01")
-	}
-	usage, err := a.api.ProjectUsage(a.ctx, id, a.user.ID, begin, end)
+	b, err := a.projectBudget(p)
 	if err != nil {
 		return err
 	}
-	b := report.ProjectBudget(p, usage, period)
 	return a.emit(b, b.Text())
+}
+
+// Budget consumption always covers the project's own period and all activities.
+func (a *app) projectBudget(p kimai.ProjectBudget) (report.Budget, error) {
+	period := "all"
+	var begin, end time.Time
+	if p.BudgetType == "month" {
+		var err error
+		begin, end, err = tracking.Range("month", "", "", a.now)
+		if err != nil {
+			return report.Budget{}, err
+		}
+		period = begin.Format("2006-01")
+	}
+	usage, err := a.api.ProjectUsage(a.ctx, p.ID, a.user.ID, begin, end)
+	if err != nil {
+		return report.Budget{}, err
+	}
+	return report.ProjectBudget(p, usage, period), nil
+}
+
+// A project can appear under many users and tags. Read its budget only once.
+func (a *app) addProjectBudgets(r *report.TeamReport) error {
+	budgets := make(map[int]*report.BudgetUsage)
+	var unavailable []string
+	for i := range r.Rows {
+		row := &r.Rows[i]
+		id := row.IDs["project"]
+		if id == 0 {
+			continue
+		}
+		if cached, ok := budgets[id]; ok {
+			row.BudgetUsage = cached
+			continue
+		}
+		row.BudgetUsage = &report.BudgetUsage{}
+		budgets[id] = row.BudgetUsage
+		p, err := a.api.ProjectBudget(a.ctx, id)
+		if err != nil {
+			switch output.AsError(err).Code {
+			case "forbidden", "not_found":
+				unavailable = append(unavailable, "#"+strconv.Itoa(id))
+				continue
+			default:
+				return err
+			}
+		}
+		if *p.TimeBudget == 0 {
+			continue
+		}
+		b, err := a.projectBudget(p)
+		if err != nil {
+			return err
+		}
+		row.BudgetUsedPercent = b.ConsumedPercent
+		row.BudgetPeriod = b.Period
+	}
+	if len(unavailable) > 0 {
+		r.Warning += " Budget temps inaccessible pour " + strings.Join(unavailable, ", ") + "."
+	}
+	return nil
 }

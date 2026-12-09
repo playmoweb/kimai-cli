@@ -55,6 +55,7 @@ func (a *app) registerRead(root *cobra.Command) {
 			flags.BoolVar(&a.csv, "csv", false, "exporter en CSV sur la sortie standard")
 			cmd.Long += "\nPar défaut, le rapport personnel couvre le mois courant par projet." +
 				"\nAvec --all-users, le rapport regroupe les temps terminés par utilisateur, client et projet (user,client,project) et sépare les chronos en cours." +
+				"\nAvec --all-users et le regroupement project, « Budget utilisé » rapporte le temps facturable terminé de l’équipe au budget temps du projet, comme kimai budget." +
 				"\nLa lecture des temps d’autrui nécessite le droit view_other_timesheet. La visibilité peut être partielle (champ warning)."
 			cmd.Example = "  kimai report --period month --group-by client,project --csv\n  kimai report --period week --all-users --group-by user,client,project"
 		}
@@ -202,6 +203,9 @@ func (a *app) read(name string, f filters) error {
 	if f.allUsers {
 		r, err := report.BuildTeam(selected, groups, a.user.ID, a.now)
 		if err != nil {
+			return err
+		}
+		if err := a.addProjectBudgets(&r); err != nil {
 			return err
 		}
 		if a.csv {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/playmoweb/kimai-cli/internal/kimai"
@@ -34,6 +35,14 @@ func TestTeamReportAcrossUsersProjectsAndPages(t *testing.T) {
 	active := readEntry(4, "2026-12-07T23:15:00Z", "", 0)
 	active["user"], active["end"], active["duration"], active["description"] = other["user"], nil, nil, "private-timer"
 	tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/42":
+			readReply(t, w, map[string]int{"id": 42, "timeBudget": 0})
+			return
+		case "/projects/43":
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		q := r.URL.Query()
 		if r.URL.Path != "/timesheets" || q.Get("user") != "all" || q.Get("full") != "1" ||
 			q.Has("project") || q.Has("active") || q.Has("billable") ||
@@ -54,7 +63,7 @@ func TestTeamReportAcrossUsersProjectsAndPages(t *testing.T) {
 	})
 	result := runReadCLI(t, tr, false, "report", "--period", "week", "--all-users", "--group-by", "user,client,project", "--json")
 	got := readData[teamResponse](t, result)
-	if got.Scope != "all_visible_users" || got.Warning == "" || strings.Contains(result.stdout, "private-") ||
+	if got.Scope != "all_visible_users" || !strings.Contains(strings.ToLower(got.Warning), "budget") || strings.Contains(result.stdout, "private-") ||
 		!slices.Equal(got.Groups, []string{"user", "client", "project"}) || len(got.Rows) != 2 || len(got.Active) != 1 {
 		t.Fatal(result.stdout)
 	}
@@ -64,6 +73,11 @@ func TestTeamReportAcrossUsersProjectsAndPages(t *testing.T) {
 		t.Fatalf("incorrect completed totals: %s", result.stdout)
 	}
 	bob, alice := got.Rows[0], got.Rows[1]
+	for _, row := range readData[struct{ Rows []map[string]any }](t, result).Rows {
+		if value, ok := row["budget_used_percent"]; !ok || value != nil {
+			t.Fatalf("missing or hidden budget should be null: %v", row)
+		}
+	}
 	if alice.Dimensions["user"] != "alice" || alice.Dimensions["client"] != "Acme" || alice.IDs["project"] != 42 ||
 		bob.IDs["user"] != 8 || bob.Dimensions["user"] != "Bob" || bob.IDs["project"] != 43 || bob.DurationSeconds != 2400 ||
 		bob.BillableSeconds == nil || *bob.BillableSeconds != 600 || bob.NonBillableSeconds == nil || *bob.NonBillableSeconds != 1800 {
@@ -72,6 +86,81 @@ func TestTeamReportAcrossUsersProjectsAndPages(t *testing.T) {
 	timer := got.Active[0]
 	if timer.ID != 4 || timer.User.ID != 8 || timer.Project.ID != 42 || timer.Begin != "2026-12-08T00:15:00+01:00" || timer.Elapsed != 900 {
 		t.Fatalf("incorrect active timer: %+v", timer)
+	}
+}
+
+func TestTeamReportProjectBudget(t *testing.T) {
+	self := readEntry(1, "2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z", 3600)
+	free := readEntry(2, "2026-12-07T09:00:00Z", "2026-12-07T09:30:00Z", 1800)
+	free["user"], free["billable"] = 8, false
+	earlier := readEntry(3, "2026-12-02T08:00:00Z", "2026-12-02T09:30:00Z", 5400)
+	earlier["user"], earlier["tags"] = 9, []string{"support"}
+	for _, tc := range []struct{ format, period, begin, end string }{
+		{format: "json"},
+		{format: "csv", period: "month", begin: "2026-12-01T00:00:00", end: "2026-12-31T23:59:59"},
+		{format: "plain"},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			var projects, usages atomic.Int32
+			tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				switch {
+				case r.URL.Path == "/projects/42":
+					projects.Add(1)
+					readReply(t, w, map[string]any{"id": 42, "timeBudget": 7200, "budgetType": tc.period})
+				case r.URL.Path == "/timesheets" && q.Get("user") == "all" && q.Get("active") == "0":
+					usages.Add(1)
+					if q.Get("project") != "42" || q.Has("tags[]") || q.Get("begin") != tc.begin || q.Get("end") != tc.end {
+						t.Errorf("incorrect budget scope: %s", r.URL)
+					}
+					readReply(t, w, []any{self, free, earlier})
+				case r.URL.Path == "/timesheets" && q.Get("user") == "all" && q.Get("tags[]") == "bugfix":
+					readReply(t, w, []any{self, free})
+				default:
+					t.Errorf("unexpected request: %s", r.URL)
+				}
+			})
+			result := runReadCLI(t, tr, false, "report", "--period", "week", "--all-users", "--group-by", "user,project", "--tag", "bugfix", "--"+tc.format)
+			if projects.Load() != 1 || usages.Load() != 1 || result.exit != 0 {
+				t.Fatalf("projects=%d usage=%d result=%+v", projects.Load(), usages.Load(), result)
+			}
+			// Both users share (3600 + 5400) / 7200. Only 5400 seconds were worked this week.
+			switch tc.format {
+			case "json":
+				got := readData[struct {
+					Rows  []map[string]any
+					Total report.Metrics
+				}](t, result)
+				if got.Total.DurationSeconds != 5400 || len(got.Rows) != 2 || got.Rows[0]["budget_used_percent"] != 125.0 || got.Rows[1]["budget_used_percent"] != 125.0 {
+					t.Fatal(result.stdout)
+				}
+			case "csv":
+				rows, err := csv.NewReader(strings.NewReader(result.stdout)).ReadAll()
+				if err != nil || len(rows) != 4 {
+					t.Fatalf("team CSV: %s %v", result.stdout, err)
+				}
+				if i := slices.Index(rows[0], "budget_used_percent"); i < 0 || rows[1][i] != "125" || rows[2][i] != "125" || rows[3][i] != "" {
+					t.Fatal(rows)
+				}
+			case "plain":
+				if !strings.Contains(result.stdout, "Budget utilisé") || strings.Count(result.stdout, "125 %") != 2 {
+					t.Fatal(result.stdout)
+				}
+			}
+		})
+	}
+}
+
+func TestTeamReportWithoutProjectSkipsBudgets(t *testing.T) {
+	tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/timesheets" || r.URL.Query().Has("active") {
+			t.Errorf("unexpected budget lookup: %s", r.URL)
+		}
+		readReply(t, w, []any{readEntry(1, "2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z", 3600)})
+	})
+	result := runReadCLI(t, tr, false, "report", "--all-users", "--group-by", "user", "--csv")
+	if result.exit != 0 || strings.Contains(result.stdout, "budget_used_percent") {
+		t.Fatalf("unexpected budget column: %+v", result)
 	}
 }
 
@@ -101,6 +190,10 @@ func TestTeamReportForbiddenNeverFallsBack(t *testing.T) {
 func TestTeamReportUnconfirmedVisibility(t *testing.T) {
 	for _, entries := range [][]any{{}, {readEntry(1, "2026-12-07T08:00:00Z", "2026-12-07T09:00:00Z", 3600)}} {
 		tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/projects/42" && len(entries) != 0 {
+				readReply(t, w, map[string]int{"id": 42, "timeBudget": 0})
+				return
+			}
 			q := r.URL.Query()
 			if r.URL.Path != "/timesheets" || q.Get("user") != "all" || q.Get("begin") != "2026-12-01T00:00:00" || q.Get("end") != "2026-12-31T23:59:59" {
 				t.Errorf("unexpected team defaults: %s", r.URL)
@@ -153,6 +246,10 @@ func TestTeamReportFiltersAndExports(t *testing.T) {
 	wrongProject := readEntry(4, "2026-12-08T05:00:00Z", "2026-12-08T06:00:00Z", 3600)
 	wrongProject["project"] = 44
 	tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/projects/42" {
+			readReply(t, w, map[string]int{"id": 42, "timeBudget": 0})
+			return
+		}
 		q := r.URL.Query()
 		if r.URL.Path != "/timesheets" || q.Get("user") != "all" || q.Get("begin") != "2026-12-08T00:00:00" ||
 			q.Get("end") != "2026-12-08T23:59:59" || q.Get("project") != "42" || q.Get("tags[]") != "bugfix" {
@@ -173,7 +270,7 @@ func TestTeamReportFiltersAndExports(t *testing.T) {
 		t.Fatalf("team CSV: %+v %v", file, err)
 	}
 	for i, want := range []map[string]string{
-		{"row_type": "group", "day": "2026-12-08", "user_id": "8", "user": "'@Alex", "project_id": "42", "duration_seconds": "540"},
+		{"row_type": "group", "day": "2026-12-08", "user_id": "8", "user": "'@Alex", "project_id": "42", "duration_seconds": "540", "budget_used_percent": ""},
 		{"row_type": "total", "count": "1", "duration_seconds": "540", "billable_seconds": "0", "non_billable_seconds": "540", "scope": "all_visible_users"},
 		{"row_type": "active", "user": "'@Alex", "entry_id": "2", "begin": "2026-12-08T00:10:00+01:00", "elapsed_seconds": "1200", "duration_seconds": ""},
 	} {

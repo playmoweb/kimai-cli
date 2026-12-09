@@ -24,6 +24,21 @@ type Row struct {
 	Dimensions map[string]string `json:"dimensions"`
 	IDs        map[string]int    `json:"ids,omitempty"`
 	Metrics
+	*BudgetUsage
+}
+
+// Only team rows grouped by project have a budget column. A nil percentage
+// distinguishes unavailable or unset budgets from a real zero consumption.
+type BudgetUsage struct {
+	BudgetUsedPercent *float64 `json:"budget_used_percent"`
+	BudgetPeriod      string   `json:"budget_period,omitempty"`
+}
+
+func (r Row) budgetPercent() *float64 {
+	if r.BudgetUsage == nil {
+		return nil
+	}
+	return r.BudgetUsedPercent
 }
 
 // Undefined averages, ratios and billable totals are null in JSON. Seconds
