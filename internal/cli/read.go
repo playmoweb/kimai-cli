@@ -54,6 +54,7 @@ func (a *app) registerRead(root *cobra.Command) {
 			flags.StringSliceVar(&f.groups, "group-by", nil, "combiner day,week,month,client,project,activity,tag,billable et user (avec --all-users)")
 			flags.BoolVar(&a.csv, "csv", false, "exporter en CSV sur la sortie standard")
 			cmd.Long += "\nPar défaut, le rapport personnel couvre le mois courant par projet." +
+				"\nLe regroupement project inclut les dates du projet et le nombre de jours avant son échéance, calculé par rapport à aujourd’hui même pour une période passée." +
 				"\nAvec --all-users, le rapport regroupe les temps terminés par utilisateur, client et projet (user,client,project) et sépare les chronos en cours." +
 				"\nAvec --all-users et le regroupement project, « Budget utilisé » rapporte le temps facturable terminé de l’équipe au budget temps du projet, comme kimai budget." +
 				"\nLa lecture des temps d’autrui nécessite le droit view_other_timesheet. La visibilité peut être partielle (champ warning)."
@@ -102,7 +103,7 @@ func (a *app) query(f filters, begin, end time.Time) (url.Values, error) {
 		}
 	}
 	for _, item := range []struct{ key, resource, label, value string }{
-		{"customer", "customers", "un client", f.client}, {"project", "projects", "un projet", f.project}, {"activity", "activities", "une activité", f.activity},
+		{"customer", "customers", "un client", f.client}, {"project", "projects", projectKind, f.project}, {"activity", "activities", "une activité", f.activity},
 	} {
 		if item.value == "" {
 			continue
@@ -112,8 +113,11 @@ func (a *app) query(f filters, begin, end time.Time) (url.Values, error) {
 			continue
 		}
 		filter := url.Values{"visible": {"3"}}
-		if item.key == "project" && q.Has("customer") {
-			filter.Set("customer", q.Get("customer"))
+		if item.key == "project" {
+			filter.Set("ignoreDates", "1")
+			if q.Has("customer") {
+				filter.Set("customer", q.Get("customer"))
+			}
 		}
 		if item.key == "activity" && q.Has("project") {
 			filter.Set("project", q.Get("project"))
@@ -205,7 +209,7 @@ func (a *app) read(name string, f filters) error {
 		if err != nil {
 			return err
 		}
-		if err := a.addProjectBudgets(&r); err != nil {
+		if err := a.addTeamProjects(&r, selected); err != nil {
 			return err
 		}
 		if a.csv {
@@ -216,6 +220,10 @@ func (a *app) read(name string, f filters) error {
 	r, err := report.Build(selected, groups, a.now.Location())
 	if err != nil {
 		return err
+	}
+	var dates map[int]*tracking.ProjectDates
+	if name != "today" && slices.Contains(groups, "project") {
+		dates = a.personalProjectDates(&r, selected)
 	}
 	if name == "report" {
 		if a.csv {
@@ -244,13 +252,19 @@ func (a *app) read(name string, f filters) error {
 	}
 	text := r.Text()
 	if name == "week" {
-		text = report.Week(selected, begin)
+		text = report.Week(selected, begin, dates)
+		if r.ProjectDatesWarning != "" {
+			text += "\nAttention — " + r.ProjectDatesWarning
+		}
 	}
 	data := map[string]any{"report": r, "active": running, "begin": begin, "end": end}
 	if name == "week" {
 		daily, err := report.Build(selected, []string{"project", "day"}, a.now.Location())
 		if err != nil {
 			return err
+		}
+		for i := range daily.Rows {
+			daily.Rows[i].ProjectDates = dates[daily.Rows[i].IDs["project"]]
 		}
 		data["daily"] = daily.Rows
 	}

@@ -163,6 +163,7 @@ func (c *Client) Settings(ctx context.Context) (Settings, error) {
 
 // Do not return incomplete results if the page count changes during a read.
 func pages[T any](ctx context.Context, c *Client, path string, q url.Values) ([]T, error) {
+	const pageSize = 200
 	if q == nil {
 		q = url.Values{}
 	}
@@ -170,11 +171,26 @@ func pages[T any](ctx context.Context, c *Client, path string, q url.Values) ([]
 	totalPages, totalItems := -1, -1
 	for page := 1; ; page++ {
 		q.Set("page", strconv.Itoa(page))
-		q.Set("size", "200")
+		q.Set("size", strconv.Itoa(pageSize))
 		var items []T
 		h, err := c.request(ctx, "GET", path, q, nil, &items)
 		if err != nil {
 			return nil, err
+		}
+		// Older Kimai versions return all projects even with page and size.
+		// Only an exact page without counts is ambiguous. Request the full
+		// collection explicitly in that case, keeping the original filters.
+		if path == "/projects" && page == 1 && len(items) == pageSize && h.Get("X-Total-Pages") == "" && h.Get("X-Total-Count") == "" {
+			q.Del("page")
+			q.Del("size")
+			items = nil
+			h, err = c.request(ctx, "GET", path, q, nil, &items)
+			if err != nil {
+				return nil, err
+			}
+			if len(items) < pageSize {
+				return nil, output.Fail("pagination", "Nombre de projets incohérent.", "Relancez la consultation.")
+			}
 		}
 		last := 1
 		if raw := h.Get("X-Total-Pages"); raw != "" {
@@ -182,7 +198,7 @@ func pages[T any](ctx context.Context, c *Client, path string, q url.Values) ([]
 			if err != nil || last < 0 || (last == 0 && len(items) > 0) || (page > 1 && last != totalPages) {
 				return nil, output.Fail("pagination", "Pagination incohérente.", "Relancez la consultation.")
 			}
-		} else if page > 1 || (len(items) >= 200 && path == "/timesheets") {
+		} else if page > 1 || (len(items) >= pageSize && path == "/timesheets") {
 			return nil, output.Fail("pagination", "En-tête X-Total-Pages manquant.", "Vérifiez que le proxy transmet les en-têtes Kimai.")
 		}
 		if len(items) == 0 && (page > 1 || last > 1) {
@@ -215,6 +231,27 @@ func pages[T any](ctx context.Context, c *Client, path string, q url.Values) ([]
 func (c *Client) Options(ctx context.Context, resource string, q url.Values) ([]Option, error) {
 	return pages[Option](ctx, c, "/"+resource, q)
 }
+
+// Project can be read even when the account cannot see the time budget.
+func (c *Client) Project(ctx context.Context, id int) (Option, error) {
+	project, err := c.readProject(ctx, id)
+	return project.Option, err
+}
+
+func (c *Client) readProject(ctx context.Context, id int) (ProjectBudget, error) {
+	var project ProjectBudget
+	if _, err := c.request(ctx, "GET", fmt.Sprintf("/projects/%d", id), nil, nil, &project); err != nil {
+		return ProjectBudget{}, err
+	}
+	if project.ID != id || project.ID <= 0 {
+		return ProjectBudget{}, output.Fail("invalid_response", "Kimai a renvoyé un autre projet.", "Vérifiez l’identifiant du projet.")
+	}
+	if project.Customer.Name == "" {
+		project.Customer.Name = project.ParentTitle
+	}
+	return project, nil
+}
+
 func (c *Client) List(ctx context.Context, q url.Values) ([]Entry, error) {
 	if q == nil {
 		q = url.Values{}

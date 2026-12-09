@@ -138,11 +138,11 @@ func TestAllGroupsAndMidnight(t *testing.T) {
 		}
 	}
 	monday := time.Date(2020, 12, 28, 0, 0, 0, 0, loc)
-	got := Week([]kimai.Entry{e, e}, monday)
+	got := Week([]kimai.Entry{e, e}, monday, nil)
 	if !strings.Contains(strings.Join(strings.Fields(got), " "), "Total — — — — — — 2h00 2h00") {
 		t.Fatal(got)
 	}
-	if got := Week([]kimai.Entry{e}, monday.AddDate(0, 0, 7)); strings.Contains(got, "Atlas") {
+	if got := Week([]kimai.Entry{e}, monday.AddDate(0, 0, 7), nil); strings.Contains(got, "Atlas") {
 		t.Fatal(got)
 	}
 }

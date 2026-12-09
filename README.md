@@ -1,17 +1,18 @@
 # Kimai CLI
 
-Track time, review your week, and check a project's remaining hours from the terminal. Kimai CLI is an independent, open-source client for the [Kimai REST API](https://www.kimai.org/documentation/rest-api.html).
+Track time, review your week, and check project deadlines and remaining hours from the terminal. Kimai CLI is an independent, open-source client for the [Kimai REST API](https://www.kimai.org/documentation/rest-api.html).
 
 ```sh
 kimai status
 kimai today
+kimai projects
 kimai report --period week --group-by project,activity
 kimai budget "Website redesign"
 ```
 
 Timers, time entries, and reports are personal by default. Use `report --all-users` for team hours or `budget` for a project's balance, subject to your Kimai permissions. Commands and flags are in English. Interactive prompts, help, and human-readable output are currently in French.
 
-[Install](#install) · [Connect](#connect-to-kimai) · [Track time](#track-time) · [Reports](#review-and-export-time) · [Budgets](#check-a-project-budget) · [Automation](#use-kimai-in-scripts) · [Agent skill](#use-the-agent-skill)
+[Install](#install) · [Connect](#connect-to-kimai) · [Projects](#check-project-dates) · [Track time](#track-time) · [Reports](#review-and-export-time) · [Budgets](#check-a-project-budget) · [Automation](#use-kimai-in-scripts) · [Agent skill](#use-the-agent-skill)
 
 ## Install
 
@@ -83,9 +84,31 @@ Enter the token at the hidden prompt. The CLI verifies your identity before savi
 
 Keep tokens out of command arguments, configuration files, shell history, and issue reports. Your instance's API reference is available at `/api/doc`.
 
+## Check project dates
+
+```sh
+kimai projects
+kimai projects --all --json
+kimai projects Atlas
+kimai projects 42 --json
+```
+
+`projects` lists visible projects, including future projects, projects past their end date, and projects with no time entries. Add `--all` to include hidden projects you can access. Pass an exact name or ID to inspect one project. You can check dates without budget access.
+
+The countdown uses calendar days from today in your Kimai account's time zone, even in historical reports. For example, on December 9, 2026, a November 30 deadline appears as **Dépassée de 9 j**. A past deadline alone does not mean the project is closed.
+
+With `--json`, `data` is an array for the list and an object for one project. Each project includes its ID, name, customer, visibility and three date fields.
+
+| Field | Meaning |
+| --- | --- |
+| `project_start`, `project_end` | Calendar dates in `YYYY-MM-DD` format |
+| `project_days_remaining` | Positive before the deadline, zero on the day, negative afterward |
+
+An unset date appears as `—` in text, `null` in JSON and an empty cell in report CSV. An unset end date also leaves the countdown empty. If the CLI cannot read a date, it shows `Indisponible` and identifies the project in a warning.
+
 ## Track time
 
-Replace `Atlas`, `Dev`, and the numeric IDs below with values from your instance. Use an exact name (case-insensitive) or an ID. If a name matches multiple projects, the interactive selector shows the customer and ID. Use the arrow keys and Enter to choose, or Escape to cancel. Activities are checked against the selected project.
+Replace `Atlas`, `Dev`, and the numeric IDs below with values from your instance. Use an exact name (case-insensitive) or an ID. If a name matches multiple projects, the interactive selector shows the customer, ID, project dates and countdown. Use the arrow keys and Enter to choose, or Escape to cancel. Activities are checked against the selected project.
 
 ### Start and stop timers
 
@@ -110,6 +133,8 @@ kimai add Atlas --activity Dev --date yesterday --duration 1h30
 ```
 
 Dates use your account's time zone. `--date` accepts `today` (the default), `yesterday`, or `YYYY-MM-DD`. An end time earlier than the start falls on the following day. The CLI rejects ambiguous or nonexistent local times during daylight saving transitions.
+
+Project selection uses the day the entry starts. Both project dates are inclusive, and an unset date leaves that side open. For example, you can log work for November 30 on a visible project that ended that day, even if you enter it in December. Changing only an entry's date keeps its project and lets Kimai validate the change.
 
 ### Correct an entry
 
@@ -155,6 +180,14 @@ Combine `day`, `week`, `month`, `client`, `project`, `activity`, `tag`, and `bil
 
 When grouping by tag, an entry with two tags contributes to both rows and only once to the overall total. Use `report_duration_seconds` in the personal CSV for that total. CSV export writes locally and leaves the Kimai export flag unchanged.
 
+### Read project dates in reports
+
+`week`, `month` and personal or team reports grouped by `project` include the [project date fields](#check-project-dates) on each group row. In JSON, read `data.rows` for `report` and `data.report.rows` for `week` and `month`. The weekly breakdown in `data.daily` includes the same fields.
+
+If dates are unavailable, the report keeps the hours and totals. Check `data.project_dates_warning` for personal reports, `data.report.project_dates_warning` for `week` and `month`, or `data.warning` for team reports.
+
+Only `report` supports `--csv`. When grouped by project, it appends the three date fields in the order shown above. Personal CSV adds a final `project_dates_warning` column, populated only on affected rows. Team CSV uses the existing `warning` field on the total row and leaves date cells empty on total and active rows. Existing column positions stay the same. Update readers that expect a fixed column count.
+
 ### Report team hours across projects
 
 ```sh
@@ -163,7 +196,7 @@ kimai report --period week --all-users --json
 kimai report --from 2026-03-01 --to 2026-03-15 --all-users --csv > team.csv
 ```
 
-`--all-users` is available only on `report`. It includes all visible projects, even in a repository with a default project. It defaults to `user,client,project` and accepts the same date, client, project, activity and tag filters as a personal report. Grouping by `user` requires `--all-users`. IDs distinguish people with identical names. Dates use the signed-in account's time zone.
+`--all-users` is available only on `report`. It covers matching entries across accessible projects, even in a repository with a default project. It defaults to `user,client,project` and accepts the same date, client, project, activity and tag filters as a personal report. Grouping by `user` requires `--all-users`. IDs distinguish people with identical names. Dates use the signed-in account's time zone.
 
 The CLI reads [all pages](https://www.kimai.org/documentation/api-pagination.html) of [`GET /api/timesheets?user=all&full=1`](https://github.com/kimai/kimai/blob/0d6c7a38d53b98bea4bcf61ce47d2335ab40ba9b/src/API/TimesheetController.php#L111-L166) using your existing credentials. **Check the visibility warning before sharing totals.** Kimai can silently limit results to your entries without `view_other_timesheet`. Even when colleagues appear, team and project permissions may hide other entries. A refusal (HTTP 403) stops the report with exit code 4. A failed page produces no partial report.
 
@@ -195,7 +228,8 @@ For example, if a team logs 10 h 30 min against a 40-hour budget and one hour is
 | `remaining_seconds`, `overrun_seconds` | Remaining time, floored at zero, and any excess |
 | `total_seconds`, `non_billable_seconds` | All completed time and its non-billable portion |
 | `period` | `all` or the current month as `YYYY-MM` |
-| `warning` | No other contributor's entries were visible. Check `view_other_timesheet` before relying on the balance. |
+| `project_start`, `project_end`, `project_days_remaining` | [Project dates and countdown](#check-project-dates), independent of the budget period |
+| `warning` | Project dates are unavailable or no other contributor's entries were visible. In the latter case, check `view_other_timesheet` before relying on the balance. |
 
 If no time budget is set, the allowance, remaining time, overrun, and percentage are `null`. A hidden budget returns an error. The output contains no individual timesheets.
 
@@ -205,6 +239,7 @@ Commands print text in a terminal and JSON when standard output is redirected. U
 
 ```sh
 kimai commands --json
+kimai projects --help --agent
 kimai add --help --agent
 kimai status --json | jq -e 'if .ok then .data | length else error(.error) end'
 kimai report --period week --json | jq -e '.data.total.duration_seconds'

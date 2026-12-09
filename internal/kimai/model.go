@@ -51,23 +51,32 @@ type Option struct {
 	Customer         Ref    `json:"customer,omitzero"`
 	Project          Ref    `json:"project,omitzero"`
 	GlobalActivities *bool  `json:"globalActivities,omitempty"`
+	Visible          *bool  `json:"visible,omitempty"`
 	Start            string `json:"start,omitempty"`
 	End              string `json:"end,omitempty"`
 }
 
+// ProjectBounds preserves a known date if the expanded relation omits the
+// other one and the account cannot retrieve the full project.
+type ProjectBounds struct {
+	Start, End string
+	Complete   bool
+}
+
 type Entry struct {
-	ID          int       `json:"id"`
-	User        Ref       `json:"user"`
-	Begin       time.Time `json:"begin"`
-	End         time.Time `json:"end,omitzero"`
-	Duration    int       `json:"duration"`
-	Elapsed     *int      `json:"elapsed_seconds,omitempty"`
-	Project     Ref       `json:"project"`
-	Customer    Ref       `json:"customer,omitzero"`
-	Activity    Ref       `json:"activity"`
-	Description string    `json:"description"`
-	Tags        []string  `json:"tags"`
-	Billable    *bool     `json:"billable"`
+	ID             int            `json:"id"`
+	User           Ref            `json:"user"`
+	Begin          time.Time      `json:"begin"`
+	End            time.Time      `json:"end,omitzero"`
+	Duration       int            `json:"duration"`
+	Elapsed        *int           `json:"elapsed_seconds,omitempty"`
+	Project        Ref            `json:"project"`
+	ProjectDetails *ProjectBounds `json:"-"`
+	Customer       Ref            `json:"customer,omitzero"`
+	Activity       Ref            `json:"activity"`
+	Description    string         `json:"description"`
+	Tags           []string       `json:"tags"`
+	Billable       *bool          `json:"billable"`
 }
 
 func (e *Entry) UnmarshalJSON(b []byte) error {
@@ -106,16 +115,31 @@ func (e *Entry) decode(b []byte, team bool) error {
 			return err
 		}
 	}
-	if len(aux.Project) > 0 {
-		if err := json.Unmarshal(aux.Project, &out.Project); err != nil {
+	if len(aux.Project) > 0 && aux.Project[0] == '{' {
+		// An expanded relation can omit date fields. Only explicit bounds
+		// (including null) let a report skip the project lookup.
+		var pr struct {
+			ID       int
+			Name     string
+			Customer Ref
+			Start    json.RawMessage `json:"start"`
+			End      json.RawMessage `json:"end"`
+		}
+		if err := json.Unmarshal(aux.Project, &pr); err != nil {
 			return err
 		}
-		if aux.Project[0] == '{' {
-			var pr Option
-			if err := json.Unmarshal(aux.Project, &pr); err != nil {
-				return err
-			}
-			out.Customer = pr.Customer
+		out.Project = Ref{ID: pr.ID, Name: pr.Name}
+		out.Customer = pr.Customer
+		var bounds ProjectBounds
+		hasStart := pr.Start != nil && json.Unmarshal(pr.Start, &bounds.Start) == nil
+		hasEnd := pr.End != nil && json.Unmarshal(pr.End, &bounds.End) == nil
+		bounds.Complete = hasStart && hasEnd
+		if bounds.Complete || bounds.Start != "" || bounds.End != "" {
+			out.ProjectDetails = &bounds
+		}
+	} else if len(aux.Project) > 0 {
+		if err := json.Unmarshal(aux.Project, &out.Project); err != nil {
+			return err
 		}
 	}
 	if out.ID <= 0 || aux.Begin == "" {

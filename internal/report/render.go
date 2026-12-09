@@ -14,6 +14,8 @@ import (
 	"unicode"
 
 	"github.com/playmoweb/kimai-cli/internal/kimai"
+	"github.com/playmoweb/kimai-cli/internal/output"
+	"github.com/playmoweb/kimai-cli/internal/tracking"
 )
 
 func duration(s int64) string {
@@ -45,26 +47,17 @@ func percent(v *float64) string {
 	return strings.Replace(decimal(&n), ".", ",", 1) + " %"
 }
 
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
-}
-
 func name(s string, id int) string {
 	if id != 0 {
 		if s == "" {
 			return fmt.Sprintf("#%d", id)
 		}
-		return fmt.Sprintf("%s (#%d)", clean(s), id)
+		return fmt.Sprintf("%s (#%d)", output.Clean(s), id)
 	}
 	if s == "" {
 		return "—"
 	}
-	return clean(s)
+	return output.Clean(s)
 }
 
 func (r Row) display(g string) string {
@@ -97,7 +90,21 @@ func (m Metrics) fields() []string {
 }
 
 func (r Report) Text() string {
-	return r.text(false)
+	text := r.text(false)
+	if r.ProjectDatesWarning != "" {
+		text += "\nAttention — " + r.ProjectDatesWarning
+	}
+	return text
+}
+
+const projectDatesHeader = "Début projet\tFin projet\tÉchéance"
+
+func projectDatesText(d *tracking.ProjectDates) string {
+	if d == nil {
+		d = &tracking.ProjectDates{}
+	}
+	start, end, countdown := d.TextFields()
+	return start + "\t" + end + "\t" + countdown
 }
 
 func (r Report) text(withBudget bool) string {
@@ -111,6 +118,10 @@ func (r Report) text(withBudget bool) string {
 	if withBudget {
 		header = append(header, "Budget utilisé")
 	}
+	withDates := slices.Contains(r.Groups, "project")
+	if withDates {
+		header = append(header, projectDatesHeader)
+	}
 	fmt.Fprintln(t, strings.Join(header, "\t"))
 	for _, row := range r.Rows {
 		for _, g := range r.Groups {
@@ -119,6 +130,9 @@ func (r Report) text(withBudget bool) string {
 		fields := row.fields()
 		if withBudget {
 			fields = append(fields, percent(row.budgetPercent()))
+		}
+		if withDates {
+			fields = append(fields, projectDatesText(row.ProjectDates))
 		}
 		fmt.Fprintln(t, strings.Join(fields, "\t"))
 	}
@@ -177,6 +191,24 @@ func (row Row) csvDimensions(groups []string) []string {
 
 var csvMetrics = []string{"count", "duration_seconds", "average_seconds", "share_percent", "billable_seconds", "non_billable_seconds", "billable_percent"}
 
+var csvProjectDates = []string{"project_start", "project_end", "project_days_remaining"}
+
+func appendProjectDates(fields []string, d *tracking.ProjectDates) []string {
+	var start, end, days string
+	if d != nil {
+		if d.Start != nil {
+			start = *d.Start
+		}
+		if d.End != nil {
+			end = *d.End
+		}
+		if d.DaysRemaining != nil {
+			days = strconv.Itoa(*d.DaysRemaining)
+		}
+	}
+	return append(fields, start, end, days)
+}
+
 func (m Metrics) csvFields() []string {
 	return []string{
 		strconv.Itoa(m.Count), strconv.FormatInt(m.DurationSeconds, 10),
@@ -194,6 +226,11 @@ func (r Report) CSV(w io.Writer) error {
 	if tags {
 		header = append(header, "overlapping_tags", "report_duration_seconds", "report_billable_percent")
 	}
+	withDates := slices.Contains(r.Groups, "project")
+	if withDates {
+		header = append(header, csvProjectDates...)
+		header = append(header, "project_dates_warning")
+	}
 	if err := out.Write(header); err != nil {
 		return err
 	}
@@ -201,6 +238,18 @@ func (r Report) CSV(w io.Writer) error {
 		fields := append(row.csvDimensions(r.Groups), row.Metrics.csvFields()...)
 		if tags {
 			fields = append(fields, strconv.FormatBool(r.OverlappingTags), strconv.FormatInt(r.Total.DurationSeconds, 10), decimal(r.Total.BillablePercent))
+		}
+		if withDates {
+			fields = appendProjectDates(fields, row.ProjectDates)
+			warning := ""
+			if row.ProjectDates != nil && row.ProjectDates.Unavailable {
+				if id := row.IDs["project"]; id > 0 {
+					warning = fmt.Sprintf("Dates indisponibles pour le projet #%d.", id)
+				} else {
+					warning = "Dates indisponibles pour un projet sans identifiant."
+				}
+			}
+			fields = append(fields, warning)
 		}
 		if err := out.Write(fields); err != nil {
 			return err
@@ -212,13 +261,14 @@ func (r Report) CSV(w io.Writer) error {
 
 // Week displays one row per project, with Monday as the first day. Calendar
 // boundaries are local dates, not multiples of 24 hours (DST may intervene).
-func Week(entries []kimai.Entry, monday time.Time) string {
+func Week(entries []kimai.Entry, monday time.Time, dates map[int]*tracking.ProjectDates) string {
 	loc := monday.Location()
 	start := time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, loc)
 	end := start.AddDate(0, 0, 7)
 	type line struct {
 		label string
 		days  [7]int64
+		dates *tracking.ProjectDates
 	}
 	rows := map[key]*line{}
 	var total line
@@ -229,7 +279,7 @@ func Week(entries []kimai.Entry, monday time.Time) string {
 		}
 		k := entryKey([]string{"project"}, e, loc)
 		if rows[k] == nil {
-			rows[k] = &line{label: name(e.Project.Name, e.Project.ID)}
+			rows[k] = &line{label: name(e.Project.Name, e.Project.ID), dates: dates[e.Project.ID]}
 		}
 		day := (int(e.Begin.In(loc).Weekday()) + 6) % 7
 		rows[k].days[day] += int64(e.Duration)
@@ -242,7 +292,7 @@ func Week(entries []kimai.Entry, monday time.Time) string {
 	slices.SortFunc(sorted, func(a, b *line) int { return cmp.Compare(a.label, b.label) })
 	var buf strings.Builder
 	t := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(t, "Projet\tLun\tMar\tMer\tJeu\tVen\tSam\tDim\tTotal")
+	fmt.Fprintln(t, "Projet\tLun\tMar\tMer\tJeu\tVen\tSam\tDim\tTotal\t"+projectDatesHeader)
 	for _, row := range append(sorted, &total) {
 		fmt.Fprint(t, row.label)
 		var sum int64
@@ -254,7 +304,11 @@ func Week(entries []kimai.Entry, monday time.Time) string {
 				fmt.Fprint(t, "\t"+duration(s))
 			}
 		}
-		fmt.Fprintln(t, "\t"+duration(sum))
+		fmt.Fprint(t, "\t"+duration(sum))
+		if row != &total {
+			fmt.Fprint(t, "\t"+projectDatesText(row.dates))
+		}
+		fmt.Fprintln(t)
 	}
 	t.Flush()
 	return strings.TrimSuffix(buf.String(), "\n")

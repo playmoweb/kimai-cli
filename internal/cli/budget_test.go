@@ -91,7 +91,7 @@ func TestBudgetAcrossUsersAndPages(t *testing.T) {
 }
 
 func TestBudgetMonthlyOverrun(t *testing.T) {
-	tr := budgetServer(t, `{"id":42,"name":"Atlas","timeBudget":1800,"budgetType":"month"}`, func(w http.ResponseWriter, r *http.Request) {
+	tr := budgetServer(t, `{"id":42,"name":"Atlas","timeBudget":1800,"budgetType":"month","start":"2026-10-01","end":"2026-11-30"}`, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("begin") != "2026-12-01T00:00:00" || q.Get("end") != "2026-12-31T23:59:59" {
 			t.Errorf("wrong calendar month: %v", q)
@@ -103,6 +103,10 @@ func TestBudgetMonthlyOverrun(t *testing.T) {
 		readReply(t, w, []any{prev, first, next})
 	})
 	result := runReadCLI(t, tr, false, "budget", "42", "--json")
+	data := readData[map[string]any](t, result)
+	if data["period"] != "2026-12" || data["project_start"] != "2026-10-01" || data["project_end"] != "2026-11-30" || data["project_days_remaining"] != -8.0 {
+		t.Fatal(result.stdout)
+	}
 	b := readData[budgetResponse](t, result)
 	if b.Consumed != 3600 || b.Remaining == nil || *b.Remaining != 0 || b.Overrun != 1800 || b.Percent == nil || *b.Percent != 200 {
 		t.Fatalf("wrong monthly overrun: %s", result.stdout)
@@ -184,6 +188,9 @@ func TestBudgetProjectResolution(t *testing.T) {
 	tr := readServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/projects":
+			if q := r.URL.Query(); q.Get("visible") != "3" || q.Get("ignoreDates") != "1" {
+				t.Errorf("historical budget lookup: %s", r.URL)
+			}
 			fmt.Fprint(w, `[{"id":42,"name":"Atlas"},{"id":43,"name":"Apollo","parentTitle":"First"},{"id":44,"name":"Apollo","parentTitle":"Second"}]`)
 		case "/projects/42":
 			fmt.Fprint(w, `{"id":42,"name":"Atlas","timeBudget":7200}`)
