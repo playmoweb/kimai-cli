@@ -165,6 +165,8 @@ jobs:
               assert response["ok"] and response["data"], response
       - name: Check packaged status against a local HTTPS API
         run: go run ./scripts/smoke ./dist/extracted/kimai${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Test installation, upgrade and checksum rejection
+        run: python -I scripts/test_install.py ${{ matrix.target }}
 
   publish:
     name: Publish the tested tag archives

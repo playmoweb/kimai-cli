@@ -15,7 +15,27 @@ Timers, time entries, and reports are personal. **Only `budget` combines time ac
 
 ## Install
 
-### Install with Go
+### Install the CLI and the skill for Codex and Claude Code
+
+Run one command for your platform. The installer downloads the latest stable [GitHub release](https://github.com/playmoweb/kimai-cli/releases/latest) for your CPU, verifies the archive's SHA-256 checksum, and installs the CLI and both copies of the skill. You don't need Go or administrator privileges.
+
+**Linux and macOS** · [Review install.sh](install.sh)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/playmoweb/kimai-cli/main/install.sh | sh
+```
+
+**Windows PowerShell** · [Review install.ps1](install.ps1)
+
+```powershell
+irm https://raw.githubusercontent.com/playmoweb/kimai-cli/main/install.ps1 | iex
+```
+
+The CLI goes in `~/.local/bin`. If that directory is missing from your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile on Linux or macOS. On Windows, add `%USERPROFILE%\.local\bin` to your user `Path`. Open a new terminal, run `kimai --version`, then [connect to Kimai](#connect-to-kimai) and start a new agent session.
+
+Run the same command to update. It replaces the executable and the two [skill files](#use-the-agent-skill). Back up any local edits first. Your credentials, project settings, and shell profile stay untouched.
+
+### Install the CLI with Go
 
 With Go 1.26 or later, install the latest tagged release from GitHub.
 
@@ -187,7 +207,7 @@ Without a terminal, deletion, stopping all timers, and starting with an active t
 
 ## Use the agent skill
 
-Make `kimai` available on the agent's `PATH`. Copy the [skill directory](skills/kimai) from the repository or release archive to the appropriate location. Keep the filename `SKILL.md`.
+The [one-line installer](#install) sets up both agents. If you installed the CLI manually, copy the [skill directory](skills/kimai) from the repository or release archive to the location for each agent you use. Keep the filename `SKILL.md` and make sure `kimai` is on the agent's `PATH`.
 
 | Client | Destination |
 | --- | --- |
