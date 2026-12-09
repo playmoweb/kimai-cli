@@ -2,7 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +20,7 @@ func (a *app) budgetCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "budget [projet]",
 		Short:   "Consulter le budget temps et le solde d’un projet pour toute l’équipe",
-		Long:    "Indiquez un nom ou un ID, ou utilisez le projet du dépôt. Les saisies facturables terminées de toutes les personnes visibles consomment le budget du projet. Les budgets mensuels couvrent le mois courant. Vérifiez le champ warning si la visibilité de l’équipe est incertaine.",
+		Long:    "Indiquez un nom ou un ID, ou utilisez le projet du dépôt. Les saisies facturables terminées de toutes les personnes visibles consomment le budget du projet. Les dates du projet et le décompte relatif à aujourd’hui sont indépendants du budget. Les budgets mensuels couvrent le mois courant. Vérifiez le champ warning si la visibilité de l’équipe est incertaine.",
 		Example: "  kimai budget Atlas\n  kimai budget --project 42 --json",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: a.online(func(cmd *cobra.Command, args []string) error {
@@ -50,11 +50,11 @@ func (a *app) showBudget(value string) error {
 	id, err := idArg(value)
 	if err != nil {
 		// Include archived projects when looking up a historical budget.
-		options, err := a.api.Options(a.ctx, "projects", url.Values{"visible": {"3"}})
+		options, err := a.listProjects(true)
 		if err != nil {
 			return err
 		}
-		selected, err := a.choose("un projet", value, options, false)
+		selected, err := a.choose(projectKind, value, options, false)
 		if err != nil {
 			return err
 		}
@@ -67,6 +67,10 @@ func (a *app) showBudget(value string) error {
 	b, err := a.projectBudget(p)
 	if err != nil {
 		return err
+	}
+	b.ProjectDates = tracking.NewProjectDates(p.Start, p.End, a.now)
+	if b.ProjectDates.Unavailable {
+		b.Warning = strings.TrimSpace(b.Warning + fmt.Sprintf(" Dates indisponibles pour le projet #%d.", p.ID))
 	}
 	return a.emit(b, b.Text())
 }
@@ -91,7 +95,11 @@ func (a *app) projectBudget(p kimai.ProjectBudget) (report.Budget, error) {
 }
 
 // A project can appear under many users and tags. Read its budget only once.
-func (a *app) addProjectBudgets(r *report.TeamReport) error {
+func (a *app) addTeamProjects(r *report.TeamReport, entries []kimai.Entry) error {
+	if !slices.Contains(r.Groups, "project") {
+		return nil
+	}
+	dates := a.expandedDates(entries)
 	budgets := make(map[int]*report.BudgetUsage)
 	var unavailable []string
 	for i := range r.Rows {
@@ -107,9 +115,16 @@ func (a *app) addProjectBudgets(r *report.TeamReport) error {
 		row.BudgetUsage = &report.BudgetUsage{}
 		budgets[id] = row.BudgetUsage
 		p, err := a.api.ProjectBudget(a.ctx, id)
+		// A readable project can have a hidden budget. Conversely, an expanded
+		// entry may still supply dates when the project lookup is denied.
+		if p.ID == id && (dates[id] == nil || dates[id].Unavailable || p.Start != "" || p.End != "") {
+			dates[id] = tracking.NewProjectDates(p.Start, p.End, a.now)
+		} else if dates[id] == nil {
+			dates[id] = &tracking.ProjectDates{Unavailable: true}
+		}
 		if err != nil {
 			switch output.AsError(err).Code {
-			case "forbidden", "not_found":
+			case "forbidden", "not_found", "network", "rate_limited", "api_error":
 				unavailable = append(unavailable, "#"+strconv.Itoa(id))
 				continue
 			default:
@@ -125,6 +140,9 @@ func (a *app) addProjectBudgets(r *report.TeamReport) error {
 		}
 		row.BudgetUsedPercent = b.ConsumedPercent
 		row.BudgetPeriod = b.Period
+	}
+	if warning := attachProjectDates(r.Rows, dates); warning != "" {
+		r.Warning += " " + warning
 	}
 	if len(unavailable) > 0 {
 		r.Warning += " Budget temps inaccessible pour " + strings.Join(unavailable, ", ") + "."

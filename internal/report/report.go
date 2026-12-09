@@ -11,13 +11,15 @@ import (
 	"time"
 
 	"github.com/playmoweb/kimai-cli/internal/kimai"
+	"github.com/playmoweb/kimai-cli/internal/tracking"
 )
 
 type Report struct {
-	Groups          []string `json:"groups"`
-	Rows            []Row    `json:"rows"`
-	Total           Metrics  `json:"total"`
-	OverlappingTags bool     `json:"overlapping_tags"`
+	Groups              []string `json:"groups"`
+	Rows                []Row    `json:"rows"`
+	Total               Metrics  `json:"total"`
+	OverlappingTags     bool     `json:"overlapping_tags"`
+	ProjectDatesWarning string   `json:"project_dates_warning,omitempty"`
 }
 
 type Row struct {
@@ -25,6 +27,7 @@ type Row struct {
 	IDs        map[string]int    `json:"ids,omitempty"`
 	Metrics
 	*BudgetUsage
+	*tracking.ProjectDates
 }
 
 // Only team rows grouped by project have a budget column. A nil percentage

@@ -150,3 +150,42 @@ func TestSelectUsesSuppliedIO(t *testing.T) {
 		t.Fatalf("cancel returned %d and %v", index, err)
 	}
 }
+
+func TestSelectorShowsProjectDatesOnResize(t *testing.T) {
+	const dates = "01/03/2026 → 30/11/2026 · Dépassée de 9 j"
+	longName := "#42  Acme · " + strings.Repeat("Développement ", 3) + "mobile"
+	m := newSelector("Projet", []string{"#1  Court", "#2  Second", longName}, "Aujourd’hui", "Dans 3 j", "\x1b[2J\u202e"+dates+"\n")
+	m = update(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+	for _, size := range []tea.WindowSizeMsg{
+		{Width: 130, Height: 6}, {Width: 52, Height: 5}, {Width: 28, Height: 5},
+		{Width: 10, Height: 2}, {Width: 1, Height: 1}, {Width: 130, Height: 6},
+	} {
+		m = update(m, size)
+		raw := ansi.Strip(m.View().Content)
+		lines := strings.Split(raw, "\n")
+		if m.cursor != 2 || len(lines) > size.Height || strings.ContainsAny(raw, "\u202e\r") {
+			t.Fatalf("bad layout or lost selection at %+v: %q", size, raw)
+		}
+		for _, line := range lines {
+			if ansi.StringWidth(line) > size.Width {
+				t.Errorf("width %d exceeded by %q", size.Width, line)
+			}
+		}
+		switch size.Width {
+		case 130:
+			if !strings.Contains(raw, "❯ "+longName+" · "+dates) {
+				t.Errorf("expected inline details: %q", raw)
+			}
+		case 52, 28:
+			if !strings.Contains(raw, "❯ #42") || !strings.Contains(raw, "\n  01/03/2026") || !strings.Contains(strings.Join(strings.Fields(raw), " "), dates) {
+				t.Errorf("dates lost under long name: %q", raw)
+			}
+		}
+	}
+	m = update(m, tea.WindowSizeMsg{Width: 52, Height: 4})
+	m = update(m, tea.KeyPressMsg{Code: tea.KeyUp})
+	raw := ansi.Strip(m.View().Content)
+	if m.cursor != 1 || !strings.Contains(raw, "❯ #2  Second · Dans 3 j") || strings.Contains(raw, "30/11/2026") {
+		t.Errorf("wrong details after moving selection: %q", raw)
+	}
+}

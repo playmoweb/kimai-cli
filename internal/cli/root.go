@@ -132,7 +132,7 @@ func (a *app) run(version string, args []string) int {
 	a.registerAuth(root)
 	a.registerConfig(root)
 	a.registerRead(root)
-	root.AddCommand(a.budgetCommand())
+	root.AddCommand(a.projectsCommand(), a.budgetCommand())
 	a.registerWrite(root)
 	root.AddCommand(&cobra.Command{Use: "commands", Short: "Découvrir les commandes sans connexion", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		list := []specification{}

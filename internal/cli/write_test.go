@@ -17,6 +17,11 @@ import (
 // each scenario sees every mutation and decides what the server actually saves.
 func writeServer(t *testing.T, handle http.HandlerFunc) http.RoundTripper {
 	t.Helper()
+	return writeServerWithProjects(t, `[{"id":42,"name":"Atlas","customer":3},{"id":43,"name":"Apollo","customer":4}]`, handle)
+}
+
+func writeServerWithProjects(t *testing.T, projects string, handle http.HandlerFunc) http.RoundTripper {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0700); err != nil {
 		t.Fatal(err)
@@ -36,7 +41,10 @@ func writeServer(t *testing.T, handle http.HandlerFunc) http.RoundTripper {
 		case "GET /config/timesheet":
 			fmt.Fprint(w, `{"defaultBeginTime":"09:00:00","activeEntriesHardLimit":1}`)
 		case "GET /projects":
-			fmt.Fprint(w, `[{"id":42,"name":"Atlas","customer":3},{"id":43,"name":"Apollo","customer":4}]`)
+			if q := r.URL.Query(); q.Get("ignoreDates") != "1" || q.Get("visible") != "1" {
+				t.Errorf("selection should be based on the entry day: %s", r.URL)
+			}
+			fmt.Fprint(w, projects)
 		case "GET /activities":
 			switch r.URL.Query().Get("project") {
 			case "42":
@@ -262,6 +270,7 @@ func TestWriteEditMinimalPatch(t *testing.T) {
 		payload  string
 		response map[string]any
 	}{
+		{"new date, same project", []string{"--date", "2026-11-25"}, `{"begin":"2026-11-25T09:00:00","end":"2026-11-25T10:30:00"}`, map[string]any{"begin": "2026-11-25T08:00:00Z", "end": "2026-11-25T09:30:00Z"}},
 		{"description", []string{"--description", "Correction login"}, `{"description":"Correction login"}`, map[string]any{"description": "Correction login"}},
 		{"duration", []string{"--duration", "2h"}, `{"end":"2026-12-07T11:00:00"}`, map[string]any{"end": "2026-12-07T10:00:00Z", "duration": 7200}},
 		{"unbillable", []string{"--billable=false"}, `{"billable":false}`, map[string]any{"billable": false}},

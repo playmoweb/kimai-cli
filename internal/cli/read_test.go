@@ -105,7 +105,7 @@ func readReply(t *testing.T, w http.ResponseWriter, v any) {
 func readEntry(id int, begin, end string, seconds int) map[string]any {
 	return map[string]any{
 		"id": id, "user": 7, "begin": begin, "end": end, "duration": seconds,
-		"project":  map[string]any{"id": 42, "name": "Atlas", "customer": map[string]any{"id": 3, "name": "Acme"}},
+		"project":  map[string]any{"id": 42, "name": "Atlas", "start": nil, "end": nil, "customer": map[string]any{"id": 3, "name": "Acme"}},
 		"activity": map[string]any{"id": 12, "name": "Dev"}, "tags": []string{"backend", "bugfix"}, "billable": true,
 	}
 }
@@ -206,7 +206,7 @@ func TestReadListResolvesNamesFiltersAndPages(t *testing.T) {
 		case "/customers":
 			fmt.Fprint(w, `[{"id":3,"name":"Acme"}]`)
 		case "/projects":
-			if q.Get("customer") != "3" {
+			if q.Get("customer") != "3" || q.Get("ignoreDates") != "1" || q.Get("visible") != "3" {
 				t.Errorf("customer not forwarded: %v", q)
 			}
 			fmt.Fprint(w, `[{"id":42,"name":"Atlas","customer":3}]`)

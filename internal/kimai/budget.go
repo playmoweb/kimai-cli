@@ -2,7 +2,6 @@ package kimai
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/url"
 	"strconv"
@@ -19,21 +18,15 @@ type ProjectBudget struct {
 }
 
 func (c *Client) ProjectBudget(ctx context.Context, id int) (ProjectBudget, error) {
-	var project ProjectBudget
-	_, err := c.request(ctx, "GET", fmt.Sprintf("/projects/%d", id), nil, nil, &project)
+	project, err := c.readProject(ctx, id)
 	if err != nil {
 		return project, err
 	}
 	switch {
-	case project.ID != id:
-		return project, output.Fail("invalid_response", "Kimai a renvoyé un autre projet.", "Vérifiez l’identifiant du projet.")
 	case project.TimeBudget == nil:
 		return project, output.Fail("forbidden", "Le budget temps du projet est inaccessible.", "Vérifiez les droits de consultation du budget dans Kimai.")
 	case *project.TimeBudget < 0 || (project.BudgetType != "" && project.BudgetType != "month"):
 		return project, output.Fail("invalid_response", "Le budget ou sa périodicité est inconnu.", "Vérifiez le budget du projet dans Kimai.")
-	}
-	if project.Customer.Name == "" {
-		project.Customer.Name = project.ParentTitle
 	}
 	return project, nil
 }

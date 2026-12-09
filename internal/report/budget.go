@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/playmoweb/kimai-cli/internal/kimai"
+	"github.com/playmoweb/kimai-cli/internal/output"
+	"github.com/playmoweb/kimai-cli/internal/tracking"
 )
 
 // Budget reports hours, not the monetary budget or individual contributors.
@@ -21,6 +23,7 @@ type Budget struct {
 	TotalSeconds       int64     `json:"total_seconds"`
 	NonBillableSeconds int64     `json:"non_billable_seconds"`
 	Warning            string    `json:"warning,omitempty"`
+	*tracking.ProjectDates
 }
 
 func ProjectBudget(p kimai.ProjectBudget, usage kimai.ProjectUsage, period string) Budget {
@@ -45,9 +48,13 @@ func ProjectBudget(p kimai.ProjectBudget, usage kimai.ProjectUsage, period strin
 func (b Budget) Text() string {
 	var out strings.Builder
 	if b.Customer.Name != "" {
-		fmt.Fprintf(&out, "%s · ", clean(b.Customer.Name))
+		fmt.Fprintf(&out, "%s · ", output.Clean(b.Customer.Name))
 	}
 	fmt.Fprintln(&out, name(b.Project.Name, b.Project.ID))
+	if b.ProjectDates != nil {
+		start, end, countdown := b.ProjectDates.TextFields()
+		fmt.Fprintf(&out, "Début du projet  %s\nFin du projet    %s\nÉchéance         %s\n", start, end, countdown)
+	}
 	period := b.Period
 	if period == "all" {
 		period = "historique complet"

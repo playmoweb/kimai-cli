@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/playmoweb/kimai-cli/internal/kimai"
+	"github.com/playmoweb/kimai-cli/internal/tracking"
 )
 
 // TeamReport extends the personal format without publishing timesheet details.
@@ -80,30 +81,39 @@ func (t TeamReport) CSV(w io.Writer) error {
 	out := csv.NewWriter(w)
 	header := append([]string{"row_type"}, csvDimensionHeader(groups)...)
 	header = append(header, csvMetrics...)
-	withBudget := slices.Contains(t.Groups, "project")
-	if withBudget {
+	withProject := slices.Contains(t.Groups, "project")
+	if withProject {
 		header = append(header, "budget_used_percent")
 	}
 	header = append(header, "entry_id", "begin", "elapsed_seconds", "scope", "overlapping_tags", "warning")
+	if withProject {
+		header = append(header, csvProjectDates...)
+	}
 	if err := out.Write(header); err != nil {
 		return err
+	}
+	write := func(fields []string, dates *tracking.ProjectDates) error {
+		if withProject {
+			fields = appendProjectDates(fields, dates)
+		}
+		return out.Write(fields)
 	}
 	for _, row := range t.Rows {
 		fields := append([]string{"group"}, row.csvDimensions(groups)...)
 		fields = append(fields, row.Metrics.csvFields()...)
-		if withBudget {
+		if withProject {
 			fields = append(fields, decimal(row.budgetPercent()))
 		}
-		if err := out.Write(append(fields, "", "", "", t.Scope, "", "")); err != nil {
+		if err := write(append(fields, "", "", "", t.Scope, "", ""), row.ProjectDates); err != nil {
 			return err
 		}
 	}
 	total := append([]string{"total"}, Row{}.csvDimensions(groups)...)
 	total = append(total, t.Total.csvFields()...)
-	if withBudget {
+	if withProject {
 		total = append(total, "")
 	}
-	if err := out.Write(append(total, "", "", "", t.Scope, strconv.FormatBool(t.OverlappingTags), t.Warning)); err != nil {
+	if err := write(append(total, "", "", "", t.Scope, strconv.FormatBool(t.OverlappingTags), t.Warning), nil); err != nil {
 		return err
 	}
 	for _, a := range t.Active {
@@ -113,10 +123,10 @@ func (t TeamReport) CSV(w io.Writer) error {
 		}
 		fields := append([]string{"active"}, row.csvDimensions(groups)...)
 		fields = append(fields, make([]string, len(csvMetrics))...)
-		if withBudget {
+		if withProject {
 			fields = append(fields, "")
 		}
-		if err := out.Write(append(fields, strconv.Itoa(a.ID), a.Begin.Format(time.RFC3339), strconv.Itoa(a.Elapsed), t.Scope, "", "")); err != nil {
+		if err := write(append(fields, strconv.Itoa(a.ID), a.Begin.Format(time.RFC3339), strconv.Itoa(a.Elapsed), t.Scope, "", ""), nil); err != nil {
 			return err
 		}
 	}

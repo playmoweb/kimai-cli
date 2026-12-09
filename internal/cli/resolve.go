@@ -11,9 +11,12 @@ import (
 	"github.com/playmoweb/kimai-cli/internal/config"
 	"github.com/playmoweb/kimai-cli/internal/kimai"
 	"github.com/playmoweb/kimai-cli/internal/output"
+	"github.com/playmoweb/kimai-cli/internal/tracking"
 	"github.com/playmoweb/kimai-cli/internal/ui"
 	"github.com/spf13/cobra"
 )
+
+const projectKind = "un projet"
 
 func idArg(s string) (int, error) {
 	id, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
@@ -55,38 +58,46 @@ func (a *app) choose(kind, value string, options []kimai.Option, inherited bool)
 		return kimai.Option{}, e
 	}
 	labels := make([]string, len(matches))
+	details := make([]string, len(matches))
 	for i, o := range matches {
-		parent := o.ParentTitle
-		if parent == "" && o.Customer.ID > 0 {
-			parent = o.Customer.String()
-		}
-		if parent != "" {
-			parent += " · "
-		}
-		labels[i] = fmt.Sprintf("#%d  %s%s", o.ID, parent, o.Name)
+		labels[i], details[i] = a.optionLabel(kind, o)
 	}
-	idx, err := ui.Select(a.in, a.diagnostics, msg, labels)
+	idx, err := ui.Select(a.in, a.diagnostics, msg, labels, details...)
 	if err != nil {
 		return kimai.Option{}, err
 	}
 	return matches[idx], nil
 }
 
+func (a *app) optionLabel(kind string, o kimai.Option) (label, detail string) {
+	parent := o.ParentTitle
+	if parent == "" && o.Customer.ID > 0 {
+		parent = o.Customer.String()
+	}
+	if parent != "" {
+		parent += " · "
+	}
+	if kind == projectKind {
+		detail = tracking.NewProjectDates(o.Start, o.End, a.now).Label()
+	}
+	return fmt.Sprintf("#%d  %s%s", o.ID, parent, o.Name), detail
+}
+
 func (a *app) project(value string, day time.Time) (kimai.Option, error) {
-	items, err := a.api.Options(a.ctx, "projects", nil)
+	items, err := a.listProjects(false)
 	if err != nil {
 		return kimai.Option{}, err
 	}
-	// A project's calendar dates are inclusive. Keep both undated bounds open.
+	// Kimai normally filters by today. Use the entry's own day for selection
+	// and keep repository configuration independent of the current date.
 	valid := items[:0]
-	d := day.Format(time.DateOnly)
 	for _, p := range items {
-		if !day.IsZero() && (len(p.Start) >= 10 && p.Start[:10] > d || len(p.End) >= 10 && p.End[:10] < d) {
+		if !day.IsZero() && !tracking.NewProjectDates(p.Start, p.End, a.now).Contains(day) {
 			continue
 		}
 		valid = append(valid, p)
 	}
-	return a.choose("un projet", value, valid, false)
+	return a.choose(projectKind, value, valid, false)
 }
 
 func (a *app) activity(p kimai.Option, value string, inherited bool) (kimai.Option, error) {
