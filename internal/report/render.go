@@ -97,18 +97,30 @@ func (m Metrics) fields() []string {
 }
 
 func (r Report) Text() string {
+	return r.text(false)
+}
+
+func (r Report) text(withBudget bool) string {
 	var buf strings.Builder
 	t := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	header := make([]string, len(r.Groups))
 	for i, g := range r.Groups {
 		header[i] = labels[g]
 	}
-	fmt.Fprintln(t, strings.Join(header, "\t")+"\tSaisies\tDurée\tMoyenne\tPart\tTemps fact.\tNon fact.\tTaux fact.")
+	header = append(header, "Saisies", "Durée", "Moyenne", "Part", "Temps fact.", "Non fact.", "Taux fact.")
+	if withBudget {
+		header = append(header, "Budget utilisé")
+	}
+	fmt.Fprintln(t, strings.Join(header, "\t"))
 	for _, row := range r.Rows {
 		for _, g := range r.Groups {
 			fmt.Fprintf(t, "%s\t", row.display(g))
 		}
-		fmt.Fprintln(t, strings.Join(row.fields(), "\t"))
+		fields := row.fields()
+		if withBudget {
+			fields = append(fields, percent(row.budgetPercent()))
+		}
+		fmt.Fprintln(t, strings.Join(fields, "\t"))
 	}
 	fmt.Fprintln(t, "Total"+strings.Repeat("\t", len(r.Groups))+strings.Join(r.Total.fields(), "\t"))
 	t.Flush()

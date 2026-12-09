@@ -32,6 +32,8 @@ Lire `data.scope` (`all_visible_users`) et transmettre l’avertissement `data.w
 
 Présenter les durées terminées de `data.total` et la ventilation de `data.rows` par identifiant, en distinguant `billable_seconds` et `non_billable_seconds`. Signaler les chronos de `data.active` à part, sans ajouter leur durée. Pour un export, remplacer `--json` par `--csv` et distinguer les lignes `group`, `total` et `active` grâce à `row_type`.
 
+Avec le regroupement `project`, présenter `budget_used_percent` une seule fois par projet. Le même taux figure sur chaque ligne du projet. Il correspond aux temps facturables terminés de toute l’équipe visible sur la période du budget (`budget_period`, mois courant ou historique complet), même pour un rapport hebdomadaire. Signaler les dépassements de 100 %. Une valeur `null` indique un budget absent ou inaccessible. Un taux de 0 % indique qu’aucun temps facturable visible n’a été consommé. Consulter `data.warning` avant de conclure.
+
 ## Consulter le budget d’un projet
 
 Pour une question sur les heures restantes, la consommation d’un forfait ou le budget d’une TMA, utiliser `kimai budget 42 --json` avec l’ID vérifié, ou `kimai budget Atlas --json` avec le nom exact. Dans un dépôt configuré pour le projet demandé, `kimai budget --json` reprend son ID. Vérifier le client et le projet retournés. Seule la commande `budget` donne le solde du projet.

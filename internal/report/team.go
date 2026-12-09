@@ -53,7 +53,11 @@ func BuildTeam(entries []kimai.Entry, groups []string, account int, now time.Tim
 
 func (t TeamReport) Text() string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Équipe · Attention — %s\n\n%s\n", t.Warning, t.Report.Text())
+	withBudget := slices.Contains(t.Groups, "project")
+	fmt.Fprintf(&out, "Équipe · Attention — %s\n\n%s\n", t.Warning, t.Report.text(withBudget))
+	if withBudget && len(t.Rows) > 0 {
+		fmt.Fprintln(&out, "Le taux par projet inclut les heures facturables de toute l’équipe visible sur le mois en cours (budget mensuel) ou sur l’historique complet.")
+	}
 	if len(t.Active) > 0 {
 		fmt.Fprintln(&out, "\nEn cours · hors total")
 		for _, a := range t.Active {
@@ -76,6 +80,10 @@ func (t TeamReport) CSV(w io.Writer) error {
 	out := csv.NewWriter(w)
 	header := append([]string{"row_type"}, csvDimensionHeader(groups)...)
 	header = append(header, csvMetrics...)
+	withBudget := slices.Contains(t.Groups, "project")
+	if withBudget {
+		header = append(header, "budget_used_percent")
+	}
 	header = append(header, "entry_id", "begin", "elapsed_seconds", "scope", "overlapping_tags", "warning")
 	if err := out.Write(header); err != nil {
 		return err
@@ -83,12 +91,18 @@ func (t TeamReport) CSV(w io.Writer) error {
 	for _, row := range t.Rows {
 		fields := append([]string{"group"}, row.csvDimensions(groups)...)
 		fields = append(fields, row.Metrics.csvFields()...)
+		if withBudget {
+			fields = append(fields, decimal(row.budgetPercent()))
+		}
 		if err := out.Write(append(fields, "", "", "", t.Scope, "", "")); err != nil {
 			return err
 		}
 	}
 	total := append([]string{"total"}, Row{}.csvDimensions(groups)...)
 	total = append(total, t.Total.csvFields()...)
+	if withBudget {
+		total = append(total, "")
+	}
 	if err := out.Write(append(total, "", "", "", t.Scope, strconv.FormatBool(t.OverlappingTags), t.Warning)); err != nil {
 		return err
 	}
@@ -99,6 +113,9 @@ func (t TeamReport) CSV(w io.Writer) error {
 		}
 		fields := append([]string{"active"}, row.csvDimensions(groups)...)
 		fields = append(fields, make([]string, len(csvMetrics))...)
+		if withBudget {
+			fields = append(fields, "")
+		}
 		if err := out.Write(append(fields, strconv.Itoa(a.ID), a.Begin.Format(time.RFC3339), strconv.Itoa(a.Elapsed), t.Scope, "", "")); err != nil {
 			return err
 		}
