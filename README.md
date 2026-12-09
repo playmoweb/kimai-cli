@@ -9,7 +9,7 @@ kimai report --period week --group-by project,activity
 kimai budget "Website redesign"
 ```
 
-Timers, time entries, and reports are personal. **Only `budget` combines time across people**, subject to your Kimai permissions. Commands and flags are in English. Interactive prompts, help, and human-readable output are currently in French.
+Timers, time entries, and reports are personal by default. Use `report --all-users` for team hours or `budget` for a project's balance, subject to your Kimai permissions. Commands and flags are in English. Interactive prompts, help, and human-readable output are currently in French.
 
 [Install](#install) · [Connect](#connect-to-kimai) · [Track time](#track-time) · [Reports](#review-and-export-time) · [Budgets](#check-a-project-budget) · [Automation](#use-kimai-in-scripts) · [Agent skill](#use-the-agent-skill)
 
@@ -153,7 +153,24 @@ kimai report --period month --group-by client,project,billable --csv > hours.csv
 
 Combine `day`, `week`, `month`, `client`, `project`, `activity`, `tag`, and `billable` in `--group-by`. Each row includes the entry count, duration, average, share of total time, billable and non-billable time, and billable percentage. Unavailable metrics are `null` in JSON.
 
-When grouping by tag, an entry with two tags contributes to both rows and only once to the overall total. Use `report_duration_seconds` in the CSV for that total. CSV export writes locally and leaves the Kimai export flag unchanged.
+When grouping by tag, an entry with two tags contributes to both rows and only once to the overall total. Use `report_duration_seconds` in the personal CSV for that total. CSV export writes locally and leaves the Kimai export flag unchanged.
+
+### Report team hours across projects
+
+```sh
+kimai report --period week --all-users --group-by user,client,project
+kimai report --period week --all-users --json
+kimai report --from 2026-03-01 --to 2026-03-15 --all-users --csv > team.csv
+```
+
+`--all-users` is available only on `report`. It includes all visible projects, even in a repository with a default project. It defaults to `user,client,project` and accepts the same date, client, project, activity and tag filters as a personal report. Grouping by `user` requires `--all-users`. IDs distinguish people with identical names. Dates use the signed-in account's time zone.
+
+The CLI reads [all pages](https://www.kimai.org/documentation/api-pagination.html) of [`GET /api/timesheets?user=all&full=1`](https://github.com/kimai/kimai/blob/0d6c7a38d53b98bea4bcf61ce47d2335ab40ba9b/src/API/TimesheetController.php#L111-L166) using your existing credentials. **Check the visibility warning before sharing totals.** Kimai can silently limit results to your entries without `view_other_timesheet`. Even when colleagues appear, team and project permissions may hide other entries. A refusal (HTTP 403) stops the report with exit code 4. A failed page produces no partial report.
+
+Only completed entries contribute to the total and its billable and non-billable breakdown. Running timers started in the selected period appear separately.
+
+- JSON keeps `data.rows` and `data.total` and adds `data.scope` (`all_visible_users`), `data.warning` and `data.active`. Each timer includes its ID, user, project, start time and elapsed seconds.
+- CSV uses `row_type` to distinguish `group`, `total` and `active`. Read the `total` row for the overall metrics and `warning`, even on an empty report. Timers use `elapsed_seconds` and leave completed durations blank.
 
 ## Check a project budget
 

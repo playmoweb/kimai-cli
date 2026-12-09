@@ -103,10 +103,11 @@ func TestAllGroupsAndMidnight(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := entry(1, 42, "Atlas", 2, true)
+	e.User = kimai.Ref{ID: 7, Name: "Alice"}
 	e.Begin = time.Date(2021, 1, 3, 22, 0, 0, 0, time.UTC) // Sunday 23:00 in Paris
 	e.End = e.Begin.Add(2 * time.Hour)
 	e.Tags = []string{"bugfix", "backend", "bugfix", ""}
-	r, err := Build([]kimai.Entry{e, e}, []string{"day", "week", "month", "client", "project", "activity", "tag", "billable"}, loc)
+	r, err := Build([]kimai.Entry{e, e}, []string{"day", "week", "month", "user", "client", "project", "activity", "tag", "billable"}, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestAllGroupsAndMidnight(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	for i, row := range r.Rows {
-		expected := map[string]string{"day": "2021-01-03", "week": "2020-W53", "month": "2021-01", "client": "Acme", "project": "Atlas", "activity": "Développement", "billable": "true", "tag": []string{"backend", "bugfix"}[i]}
+		expected := map[string]string{"day": "2021-01-03", "week": "2020-W53", "month": "2021-01", "user": "Alice", "client": "Acme", "project": "Atlas", "activity": "Développement", "billable": "true", "tag": []string{"backend", "bugfix"}[i]}
 		for key, want := range expected {
 			if row.Dimensions[key] != want {
 				t.Errorf("%s=%q want %q", key, row.Dimensions[key], want)
@@ -178,6 +179,32 @@ func TestHomonymsAndLocalDay(t *testing.T) {
 	r, err := Build([]kimai.Entry{b, a}, []string{"day", "project"}, time.FixedZone("UTC+1", 3600))
 	if err != nil || len(r.Rows) != 2 || r.Rows[0].IDs["project"] != 1 || r.Rows[1].IDs["project"] != 2 || r.Rows[0].Dimensions["day"] != "2026-12-08" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestUserGroupsByID(t *testing.T) {
+	a, b, c := entry(1, 42, "Atlas", 1, true), entry(2, 42, "Atlas", 2, false), entry(3, 42, "Atlas", 3, true)
+	a.User = kimai.Ref{ID: 7, Name: "@Alex"}
+	b.User = kimai.Ref{ID: 8, Name: "@Alex"}
+	c.User = kimai.Ref{ID: 9}
+	r, err := Build([]kimai.Entry{b, a, c}, []string{"user", "client", "project"}, time.UTC)
+	if err != nil || len(r.Rows) != 3 {
+		t.Fatalf("report: %+v %v", r, err)
+	}
+	for i, id := range []int{9, 7, 8} {
+		if r.Rows[i].IDs["user"] != id {
+			t.Fatalf("unexpected user order: %+v", r.Rows)
+		}
+	}
+	text := r.Text()
+	for _, want := range []string{"Utilisateur", "@Alex (#7)", "@Alex (#8)", "#9"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in %s", want, text)
+		}
+	}
+	rows := csvRecords(t, r)
+	if len(rows) != 3 || rows[0]["user_id"] != "9" || rows[0]["user"] != "" || rows[1]["user"] != "'@Alex" || rows[2]["user_id"] != "8" || rows[2]["non_billable_seconds"] != "7200" {
+		t.Fatalf("CSV: %+v", rows)
 	}
 }
 

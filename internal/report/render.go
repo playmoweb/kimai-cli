@@ -135,20 +135,49 @@ func intField(v *int64) string {
 	return strconv.FormatInt(*v, 10)
 }
 
-func isRef(g string) bool { return g == "client" || g == "project" || g == "activity" }
+func isRef(g string) bool { return g == "user" || g == "client" || g == "project" || g == "activity" }
 
-// CSV emits one row per group. For tag reports the distinct grand total is
-// repeated explicitly, since summing group durations can overcount entries.
-func (r Report) CSV(w io.Writer) error {
-	out := csv.NewWriter(w)
+func csvDimensionHeader(groups []string) []string {
 	var header []string
-	for _, g := range r.Groups {
+	for _, g := range groups {
 		if isRef(g) {
 			header = append(header, g+"_id")
 		}
 		header = append(header, g)
 	}
-	header = append(header, "count", "duration_seconds", "average_seconds", "share_percent", "billable_seconds", "non_billable_seconds", "billable_percent")
+	return header
+}
+
+func (row Row) csvDimensions(groups []string) []string {
+	var fields []string
+	for _, g := range groups {
+		if isRef(g) {
+			id := ""
+			if n := row.IDs[g]; n != 0 {
+				id = strconv.Itoa(n)
+			}
+			fields = append(fields, id)
+		}
+		fields = append(fields, csvSafe(row.Dimensions[g]))
+	}
+	return fields
+}
+
+var csvMetrics = []string{"count", "duration_seconds", "average_seconds", "share_percent", "billable_seconds", "non_billable_seconds", "billable_percent"}
+
+func (m Metrics) csvFields() []string {
+	return []string{
+		strconv.Itoa(m.Count), strconv.FormatInt(m.DurationSeconds, 10),
+		decimal(m.AverageSeconds), decimal(m.SharePercent),
+		intField(m.BillableSeconds), intField(m.NonBillableSeconds), decimal(m.BillablePercent),
+	}
+}
+
+// CSV emits one row per group. For tag reports the distinct grand total is
+// repeated explicitly, since summing group durations can overcount entries.
+func (r Report) CSV(w io.Writer) error {
+	out := csv.NewWriter(w)
+	header := append(csvDimensionHeader(r.Groups), csvMetrics...)
 	tags := slices.Contains(r.Groups, "tag")
 	if tags {
 		header = append(header, "overlapping_tags", "report_duration_seconds", "report_billable_percent")
@@ -157,22 +186,7 @@ func (r Report) CSV(w io.Writer) error {
 		return err
 	}
 	for _, row := range r.Rows {
-		fields := make([]string, 0, len(header))
-		for _, g := range r.Groups {
-			if isRef(g) {
-				id := ""
-				if n := row.IDs[g]; n != 0 {
-					id = strconv.Itoa(n)
-				}
-				fields = append(fields, id)
-			}
-			fields = append(fields, csvSafe(row.Dimensions[g]))
-		}
-		fields = append(fields,
-			strconv.Itoa(row.Count), strconv.FormatInt(row.DurationSeconds, 10),
-			decimal(row.AverageSeconds), decimal(row.SharePercent),
-			intField(row.BillableSeconds), intField(row.NonBillableSeconds), decimal(row.BillablePercent),
-		)
+		fields := append(row.csvDimensions(r.Groups), row.Metrics.csvFields()...)
 		if tags {
 			fields = append(fields, strconv.FormatBool(r.OverlappingTags), strconv.FormatInt(r.Total.DurationSeconds, 10), decimal(r.Total.BillablePercent))
 		}
