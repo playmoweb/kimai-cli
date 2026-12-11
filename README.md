@@ -1,6 +1,6 @@
 # Kimai CLI
 
-Track time, review your week, and check project deadlines and remaining hours from the terminal. Kimai CLI is an independent, open-source client for the [Kimai REST API](https://www.kimai.org/documentation/rest-api.html).
+Track time, review your week, and manage projects, deadlines and budgets from the terminal. Kimai CLI is an independent, open-source client for the [Kimai REST API](https://www.kimai.org/documentation/rest-api.html).
 
 ```sh
 kimai status
@@ -106,6 +106,40 @@ With `--json`, `data` is an array for the list and an object for one project. Ea
 
 An unset date appears as `—` in text, `null` in JSON and an empty cell in report CSV. An unset end date also leaves the countdown empty. If the CLI cannot read a date, it shows `Indisponible` and identifies the project in a warning.
 
+## Manage projects
+
+Create a project with its name and a customer name or ID. Kimai supplies defaults for omitted fields. To change an existing project, pass its exact name, ID, or `--current` to select the project configured in the Git repository. This also works for expired and hidden projects.
+
+```sh
+kimai project create Atlas --client Acme --start 2027-01-01 --time-budget 40h
+kimai project edit 42 --end 2027-03-31 --time-budget 80h
+kimai project edit --current --clear-end
+kimai project edit Atlas --visible=false
+kimai project edit 42 --visible=true
+```
+
+`edit` sends only the fields you specify. Use calendar dates (`YYYY-MM-DD`) with `--start`, `--end`, `--order-date` and `--locked-until`. Each has a corresponding edit option such as `--clear-start` to remove its value. Use `--visible=false` to deactivate a project and preserve its time entries.
+
+| What to change | Options |
+| --- | --- |
+| Project details | `--name` on edit, `--client`, `--number`, `--description`, `--color` from the instance palette |
+| Billing and ordering | `--billable`, `--invoice-text`, `--order-number`, `--order-date` |
+| Budgets | `--budget` in the customer's currency, `--time-budget 12h30`, `--budget-type month` or `--budget-type all` |
+| Activities and access | `--global-activities`, `--locked-until`, `--visible`, repeatable `--team ID` on creation |
+
+Use the following commands with the same project selector. IDs in the examples stand for records in your own instance.
+
+| Action | Example |
+| --- | --- |
+| List, add or remove a rate | `kimai project rate list 42` · `kimai project rate add 42 --rate 90 --internal-rate 45` · `kimai project rate remove 42 --rate-id 12 --yes` |
+| Set a user-specific fixed rate | `kimai project rate add 42 --rate 350 --fixed --user 7` |
+| Read or update configured custom fields | `kimai project meta list 42` · `kimai project meta set 42 --name reference --value A-24` |
+| Read or add comments | `kimai project comment list 42` · `kimai project comment add 42 --message "Ready for review"` |
+| Pin, unpin or delete a comment | `kimai project comment pin 42 --comment 15` · `kimai project comment unpin 42 --comment 15` · `kimai project comment delete 42 --comment 15 --yes` |
+| Assign or remove a team | `kimai project team add 42 --team 8` · `kimai project team remove 42 --team 8 --yes` |
+
+These commands were tested against Kimai 2.74.0. Available fields depend on the instance version, configuration and account permissions. Project creation and editing return the saved Kimai project in JSON. If the server omits the invoice label after an update, read `data.warning`. For a hidden custom field, a successful update returns `value_returned: false`. Use `kimai project edit --help --agent` for the full option list.
+
 ## Track time
 
 Replace `Atlas`, `Dev`, and the numeric IDs below with values from your instance. Use an exact name (case-insensitive) or an ID. If a name matches multiple projects, the interactive selector shows the customer, ID, project dates and countdown. Use the arrow keys and Enter to choose, or Escape to cancel. Activities are checked against the selected project.
@@ -159,7 +193,7 @@ This writes the resolved IDs to `.kimai/config.json` at the repository root. The
 {"project":42,"activity":12}
 ```
 
-From any subdirectory, `kimai start` and `kimai add` use those defaults. `kimai budget` uses only the project. Explicit arguments take precedence. Share this file only with people using the same instance and IDs. It cannot change the server or credentials.
+From any subdirectory, `kimai start` and `kimai add` use those defaults. `kimai budget` uses only the project. Explicit arguments take precedence. Project management commands use the configured ID when you pass `--current`. Share this file only with people using the same instance and IDs. It cannot change the server or credentials.
 
 ## Review and export time
 
@@ -259,7 +293,7 @@ The last two examples use `jq`. An empty `status` or `list` result is `{"ok":tru
 
 Without a terminal, deletion, stopping all timers, and starting with an active timer require `--yes`. This flag cannot resolve an ambiguous name or choose a timer.
 
-**Check before retrying a write.** After `creation_unconfirmed`, `write_unconfirmed`, `write_mismatch`, or `refresh_failed`, inspect `list` and `status`. The server may have saved the change. After `partial_failure`, inspect each ID in `data` and retry only confirmed failures.
+**Check before retrying a write.** Kimai may have saved the change after `creation_unconfirmed`, `write_unconfirmed`, `write_mismatch`, or `refresh_failed`. For time entries, inspect `list` and `status`. For projects, check `projects --all`, the relevant rate, comment or metadata list, or the team assignment in Kimai. After `partial_failure`, inspect each ID in `data` and retry only confirmed failures.
 
 ## Use the agent skill
 
