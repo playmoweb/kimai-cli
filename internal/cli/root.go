@@ -132,7 +132,7 @@ func (a *app) run(version string, args []string) int {
 	a.registerAuth(root)
 	a.registerConfig(root)
 	a.registerRead(root)
-	root.AddCommand(a.projectsCommand(), a.budgetCommand())
+	root.AddCommand(a.projectsCommand(), a.projectCommand(), a.budgetCommand())
 	a.registerWrite(root)
 	root.AddCommand(&cobra.Command{Use: "commands", Short: "Découvrir les commandes sans connexion", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		list := []specification{}
@@ -191,8 +191,8 @@ type specification struct {
 
 func describe(cmd *cobra.Command) specification {
 	s := specification{Command: cmd.CommandPath(), Usage: cmd.UseLine(), Summary: cmd.Short, Examples: cmd.Example, Constraints: cmd.Long, Flags: []flagInfo{}}
-	switch cmd.Name() {
-	case "start", "add", "edit", "stop", "delete":
+	switch s.Command {
+	case "kimai start", "kimai add", "kimai edit", "kimai stop", "kimai delete":
 		s.Recovery = map[string]string{
 			"write_mismatch": "Relire la saisie retournée avant toute correction.",
 			"validation":     "Vérifier le détail des champs et les règles de l’instance.",
@@ -208,9 +208,21 @@ func describe(cmd *cobra.Command) specification {
 		if cmd.Name() == "start" {
 			s.Recovery["refresh_failed"] = "Consulter status sans répéter start."
 		}
-		if cmd.Flags().Lookup("yes") != nil {
-			s.Recovery["confirmation_required"] = "Obtenir une confirmation explicite avant --yes."
+	}
+	if !cmd.HasSubCommands() && strings.HasPrefix(s.Command, "kimai project ") && cmd.Name() != "list" {
+		s.Recovery = map[string]string{
+			"validation":     "Vérifier les champs signalés, les droits et le contrat de l’instance dans /api/doc.",
+			"forbidden":      "Vérifier les permissions du compte pour cette opération.",
+			"write_mismatch": "Relire les valeurs enregistrées sur le projet ou l’élément concerné.",
 		}
+		code := "write_unconfirmed"
+		if s.Command == "kimai project create" || s.Command == "kimai project rate add" || s.Command == "kimai project comment add" {
+			code = "creation_unconfirmed"
+		}
+		s.Recovery[code] = "Relire le projet ou l’élément concerné dans Kimai avant toute nouvelle écriture."
+	}
+	if s.Recovery != nil && cmd.Flags().Lookup("yes") != nil {
+		s.Recovery["confirmation_required"] = "Obtenir une confirmation explicite avant --yes."
 	}
 	cmd.InitDefaultHelpFlag()
 	for _, flags := range []*pflag.FlagSet{cmd.LocalFlags(), cmd.InheritedFlags()} {

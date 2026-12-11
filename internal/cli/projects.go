@@ -65,18 +65,22 @@ func (a *app) listProjects(all bool) ([]kimai.Option, error) {
 	return items, nil
 }
 
-func (a *app) showProject(value string, all bool) error {
-	id, err := idArg(value)
+func (a *app) projectID(value string, all bool) (int, error) {
+	if id, err := idArg(value); err == nil {
+		return id, nil
+	}
+	items, err := a.listProjects(all)
 	if err != nil {
-		items, err := a.listProjects(all)
-		if err != nil {
-			return err
-		}
-		item, err := a.choose(projectKind, value, items, false)
-		if err != nil {
-			return err
-		}
-		id = item.ID
+		return 0, err
+	}
+	item, err := a.choose(projectKind, value, items, false)
+	return item.ID, err
+}
+
+func (a *app) showProject(value string, all bool) error {
+	id, err := a.projectID(value, all)
+	if err != nil {
+		return err
 	}
 	item, err := a.api.Project(a.ctx, id)
 	if err != nil {

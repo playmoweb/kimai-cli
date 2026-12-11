@@ -47,18 +47,10 @@ func (a *app) showBudget(value string) error {
 			value = strconv.Itoa(d.Project)
 		}
 	}
-	id, err := idArg(value)
+	// Historical budgets can belong to archived projects.
+	id, err := a.projectID(value, true)
 	if err != nil {
-		// Include archived projects when looking up a historical budget.
-		options, err := a.listProjects(true)
-		if err != nil {
-			return err
-		}
-		selected, err := a.choose(projectKind, value, options, false)
-		if err != nil {
-			return err
-		}
-		id = selected.ID
+		return err
 	}
 	p, err := a.api.ProjectBudget(a.ctx, id)
 	if err != nil {

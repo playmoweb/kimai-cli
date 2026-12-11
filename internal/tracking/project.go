@@ -14,9 +14,9 @@ type ProjectDates struct {
 	Unavailable   bool    `json:"-"`
 }
 
-// Kimai may send a date or a timestamp. Preserve the written calendar day
+// ParseProjectDay reads a Kimai date or timestamp. Preserve the written calendar day
 // even when the timestamp's offset differs from the account's timezone.
-func projectDay(raw string) (*string, time.Time, bool) {
+func ParseProjectDay(raw string) (*string, time.Time, bool) {
 	if raw == "" {
 		return nil, time.Time{}, true
 	}
@@ -29,8 +29,8 @@ func projectDay(raw string) (*string, time.Time, bool) {
 }
 
 func NewProjectDates(start, end string, now time.Time) *ProjectDates {
-	first, _, validStart := projectDay(start)
-	last, due, validEnd := projectDay(end)
+	first, _, validStart := ParseProjectDay(start)
+	last, due, validEnd := ParseProjectDay(end)
 	d := &ProjectDates{Start: first, End: last, Unavailable: !validStart || !validEnd}
 	if last != nil {
 		d.DaysRemaining = new(int((due.Unix() - dayOf(now).Unix()) / 86400))

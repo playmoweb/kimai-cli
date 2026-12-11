@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,6 +42,10 @@ func TestSkillExamplesMatchOfflineCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	specs := readData[[]specification](t, runReadCLI(t, nil, false, "commands", "--json"))
+	// Match the complete nested command before looking up its local flags.
+	slices.SortFunc(specs, func(a, b specification) int {
+		return cmp.Compare(len(b.Command), len(a.Command))
+	})
 	examples := regexp.MustCompile("`(kimai [^`\n]+)`").FindAllStringSubmatch(string(file), -1)
 	if len(examples) == 0 {
 		t.Fatal("expected documented commands")
@@ -55,13 +60,19 @@ func TestSkillExamplesMatchOfflineCatalog(t *testing.T) {
 			continue
 		}
 		spec := specs[pos]
+		rest := strings.TrimSpace(strings.TrimPrefix(line, spec.Command))
+		if len(spec.Children) > 0 && rest != "" && !strings.HasPrefix(rest, "-") {
+			t.Errorf("unknown subcommand in example: %s", line)
+			continue
+		}
 		args := append(strings.Fields(spec.Command)[1:], "--help", "--agent")
 		help := readData[specification](t, runReadCLI(t, nil, false, args...))
 		if help.Command != spec.Command {
 			t.Errorf("%s returned help for %s", spec.Command, help.Command)
 		}
 		for _, word := range strings.Fields(line) {
-			if strings.HasPrefix(word, "--") && !slices.ContainsFunc(help.Flags, func(f flagInfo) bool { return "--"+f.Name == word }) {
+			flag, _, _ := strings.Cut(word, "=")
+			if strings.HasPrefix(flag, "--") && !slices.ContainsFunc(help.Flags, func(f flagInfo) bool { return "--"+f.Name == flag }) {
 				t.Errorf("invalid flag %s in %s", word, line)
 			}
 		}

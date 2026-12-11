@@ -94,7 +94,7 @@ func (i Input) finish(start time.Time) (time.Time, time.Time, error) {
 		return invalid(errors.New("indiquez soit --to soit --duration"))
 	}
 	if i.Duration != "" {
-		d, err := parseDuration(i.Duration)
+		d, err := ParseDuration(i.Duration)
 		if err != nil {
 			return invalid(err)
 		}
@@ -128,7 +128,8 @@ func (i Input) finish(start time.Time) (time.Time, time.Time, error) {
 
 var shortDuration = regexp.MustCompile(`^[0-9]+h([0-9]{1,2})$`)
 
-func parseDuration(s string) (time.Duration, error) {
+// ParseDuration accepts a positive whole-second duration, including shorthand such as 1h30.
+func ParseDuration(s string) (time.Duration, error) {
 	// Go already accepts 90m, 1h30m and 1.5h. Also accept French shorthand 1h30.
 	if parts := shortDuration.FindStringSubmatch(s); parts != nil {
 		minutes, _ := strconv.Atoi(parts[1])

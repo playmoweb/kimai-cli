@@ -28,7 +28,30 @@ func New(base, token string, transport http.RoundTripper) *Client {
 	}}
 }
 
-func uncertain(method string) error {
+func projectRequest(path string) bool {
+	return path == "/projects" || strings.HasPrefix(path, "/projects/") || strings.HasPrefix(path, "/teams/")
+}
+
+func uncertain(method, path string) error {
+	if projectRequest(path) {
+		hint := "Relisez le projet dans Kimai avant toute nouvelle écriture."
+		switch {
+		case strings.HasPrefix(path, "/teams/"):
+			return output.Fail("write_unconfirmed", "Modification de l’équipe non confirmée.", "Vérifiez les projets associés à l’équipe dans Kimai avant de réessayer.")
+		case strings.Contains(path, "/comments"):
+			hint = "Consultez kimai project comment list pour vérifier l’état du commentaire avant de réessayer."
+		case strings.Contains(path, "/rates"):
+			hint = "Consultez kimai project rate list pour vérifier les tarifs du projet avant de réessayer."
+		case strings.HasSuffix(path, "/meta"):
+			hint = "Vérifiez la valeur du champ personnalisé dans Kimai avant de réessayer."
+		case path == "/projects":
+			hint = "Cherchez le projet avec kimai projects --all avant toute nouvelle création."
+		}
+		if method == http.MethodPost {
+			return output.Fail("creation_unconfirmed", "Création non confirmée par Kimai.", hint)
+		}
+		return output.Fail("write_unconfirmed", "Modification non confirmée par Kimai.", hint)
+	}
 	if method == http.MethodPost {
 		return output.Fail("creation_unconfirmed", "Création non confirmée par Kimai.", "Vérifiez les saisies avec kimai list et kimai status avant toute nouvelle tentative.")
 	}
@@ -62,7 +85,7 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 	write := method != http.MethodGet
 	if err != nil {
 		if write {
-			return nil, uncertain(method)
+			return nil, uncertain(method, path)
 		}
 		e := output.Fail("network", "Connexion à Kimai impossible.", "Vérifiez le réseau, le certificat HTTPS et l’URL de l’instance.")
 		*e.Retryable = true
@@ -73,23 +96,30 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil || len(b) > maxBody {
 		if write {
-			return nil, uncertain(method)
+			return nil, uncertain(method, path)
 		}
 		return nil, output.Fail("invalid_response", "Réponse Kimai incomplète ou trop volumineuse.", "Réduisez la période demandée.")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if write && (res.StatusCode >= 500 || res.StatusCode == 408) {
-			return nil, uncertain(method)
+			return nil, uncertain(method, path)
 		}
-		return nil, c.httpError(res.StatusCode, b)
+		return nil, c.httpError(res.StatusCode, path, b)
 	}
-	if method == http.MethodDelete && res.StatusCode != http.StatusNoContent {
-		return nil, uncertain(method)
+	if method == http.MethodDelete {
+		expected := http.StatusNoContent
+		if dst != nil {
+			// Removing a project from a team returns the updated team.
+			expected = http.StatusOK
+		}
+		if res.StatusCode != expected {
+			return nil, uncertain(method, path)
+		}
 	}
 	if dst != nil {
 		if bytes.Equal(bytes.TrimSpace(b), []byte("null")) || json.Unmarshal(b, dst) != nil {
 			if write {
-				return nil, uncertain(method)
+				return nil, uncertain(method, path)
 			}
 			return nil, output.Fail("invalid_response", "Réponse Kimai invalide pour "+path+".", "Vérifiez la version et le contrat de /api/doc.")
 		}
@@ -97,7 +127,7 @@ func (c *Client) request(ctx context.Context, method, path string, q url.Values,
 	return res.Header, nil
 }
 
-func (c *Client) httpError(status int, b []byte) error {
+func (c *Client) httpError(status int, path string, b []byte) error {
 	code, hint := "api_error", "Vérifiez les paramètres dans /api/doc."
 	switch status {
 	case 401:
@@ -107,9 +137,12 @@ func (c *Client) httpError(status int, b []byte) error {
 	case 404:
 		code, hint = "not_found", "Vérifiez la ressource et l’adresse de l’instance."
 	case 409:
-		code, hint = "conflict", "Relisez la saisie avant de réessayer."
+		code, hint = "conflict", "Relisez la ressource concernée avant de réessayer."
 	case 400, 422:
 		code, hint = "validation", "Vérifiez le projet, l’activité, les horaires et les chevauchements."
+		if projectRequest(path) {
+			hint = "Vérifiez les champs signalés et les options prises en charge par votre instance dans /api/doc."
+		}
 	case 429:
 		code, hint = "rate_limited", "Attendez avant de relancer la requête."
 	}
@@ -135,7 +168,11 @@ func (c *Client) httpError(status int, b []byte) error {
 		for _, s := range v.Errors.Errors {
 			detail(s)
 		}
-		for _, field := range []string{"begin", "end", "project", "activity", "description", "tags", "billable"} {
+		fields := []string{"begin", "end", "project", "activity", "description", "tags", "billable"}
+		if projectRequest(path) {
+			fields = append(fields, "name", "customer", "start", "orderDate", "lockedUntil", "number", "orderNumber", "invoiceText", "color", "visible", "globalActivities", "timeBudget", "budget", "budgetType", "teams", "rate", "internalRate", "isFixed", "user", "comment", "message", "pinned", "value")
+		}
+		for _, field := range fields {
 			for _, s := range v.Errors.Children[field].Errors {
 				detail(field + " : " + s)
 			}
@@ -301,7 +338,7 @@ func (c *Client) Update(ctx context.Context, id int, fields map[string]any) (Ent
 	var e Entry
 	_, err := c.request(ctx, "PATCH", fmt.Sprintf("/timesheets/%d", id), nil, fields, &e)
 	if err == nil && e.ID != id {
-		err = uncertain("PATCH")
+		err = uncertain("PATCH", "/timesheets")
 	}
 	return e, err
 }
@@ -309,7 +346,7 @@ func (c *Client) Stop(ctx context.Context, id int) (Entry, error) {
 	var e Entry
 	_, err := c.request(ctx, "PATCH", fmt.Sprintf("/timesheets/%d/stop", id), nil, nil, &e)
 	if err == nil && (e.ID != id || e.End.IsZero()) {
-		err = uncertain("PATCH")
+		err = uncertain("PATCH", "/timesheets")
 	}
 	return e, err
 }

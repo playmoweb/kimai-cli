@@ -1,6 +1,6 @@
 ---
 name: kimai
-description: Utiliser la CLI kimai pour suivre ses heures, gérer ses chronomètres et ses saisies, produire des rapports personnels ou d’équipe, rapprocher ses temps des commits Git ou consulter les dates, les échéances, le budget temps, la consommation et le solde d’un projet.
+description: Utiliser la CLI kimai pour suivre ses heures, gérer ses chronomètres et ses saisies, produire des rapports, rapprocher ses temps des commits Git, consulter les budgets ou gérer les projets, leurs dates, tarifs, champs personnalisés, commentaires et équipes.
 ---
 
 # Suivre son temps avec Kimai
@@ -23,6 +23,14 @@ Utiliser le binaire `kimai` avec `--json` pour éviter toute attente au clavier.
 | Supprimer | Montrer l’ID, le projet, l’activité, la date et la durée. Attendre la confirmation de cette suppression avant `kimai delete 143 --yes --json`. Si la cible a changé, faire confirmer la nouvelle situation. |
 
 Les identifiants et les dates ci-dessus illustrent des demandes. Remplacer les exemples par les valeurs vérifiées. Réserver `--yes` à l’opération confirmée. Ne jamais le déduire d’une demande de bilan ou d’un choix ambigu.
+
+## Créer et modifier des projets
+
+- Créer un projet avec son nom et son client, par exemple `kimai project create Atlas --client Acme --time-budget 40h --json`. Utiliser l’identifiant retourné dans `data.id`.
+- Pour une modification, fournir le nom exact, l’identifiant ou `--current` si la demande porte sur le projet du dépôt. Envoyer seulement les options voulues. Par exemple, `kimai project edit --current --end 2027-03-31 --time-budget 80h --json` fixe l’échéance et le budget. `--clear-end` retire l’échéance. Vérifier la fiche et les champs renvoyés.
+- Désactiver avec `kimai project edit 42 --visible=false --json` et réactiver avec `--visible=true`. Ces opérations préservent les activités et l’historique.
+- Découvrir les champs modifiables avec `kimai project edit --help --agent`. Pour les opérations associées, consulter l’aide de `project rate`, `project meta`, `project comment` ou `project team`. Pour retirer un tarif, supprimer un commentaire ou retirer une équipe, réserver `--yes` à l’opération confirmée sur les identifiants concernés.
+- Lire `data.warning` si Kimai omet le libellé de facture. Un champ personnalisé configuré peut être modifié même si sa valeur reste masquée. Dans ce cas, `project meta set` renvoie `value_returned: false`.
 
 ## Consulter les dates des projets
 
@@ -65,5 +73,5 @@ Signaler tout dépassement (`overrun_seconds` positif). Si le budget est nul en 
 Vérifier le code de sortie et `ok`. Lire les résultats dans `data`, qui reste un tableau pour `status` et `list`. Donner à l’utilisateur un bilan des actions confirmées, des ID concernés et des points restant à vérifier.
 
 - En cas d’échec, consulter `code`, `error`, `hint` et `retryable`. Pour une ambiguïté ou un refus de droits, demander la précision nécessaire ou signaler le blocage.
-- Après `creation_unconfirmed`, `write_unconfirmed` ou une perte de réponse, ne pas rejouer l’écriture. Relire les entrées et les chronomètres. Comparer ID, projet, activité, début, fin et description. Si le résultat demeure incertain, l’indiquer et attendre une décision.
+- Après `creation_unconfirmed`, `write_unconfirmed`, `write_mismatch` ou une perte de réponse, relire la ressource avant toute nouvelle écriture. Pour les saisies, comparer l’ID, le projet, l’activité, le début, la fin et la description. Pour les projets, utiliser `kimai projects --all --json`, la liste des tarifs, des champs visibles ou des commentaires, ou vérifier l’association de l’équipe dans Kimai. Si le résultat demeure incertain, l’indiquer et attendre une décision.
 - Pour `partial_failure`, distinguer les réussites des échecs par ID dans `data`. Revérifier les seules cibles en échec avant une éventuelle reprise autorisée. Ne pas relancer tout le lot.
