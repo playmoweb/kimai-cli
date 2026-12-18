@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "setup": "go mod download",
+    "run": "go build -o bin/kimai ./cmd/kimai && ./bin/kimai --help"
+  }
+}
